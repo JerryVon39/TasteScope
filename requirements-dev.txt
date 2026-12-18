@@ -1,0 +1,7 @@
+-r requirements.txt
+pytest>=8.0
+responses>=0.25
+ruff>=0.6
+playwright>=1.49
+cryptography>=43
+PyYAML>=6

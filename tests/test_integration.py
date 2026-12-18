@@ -1,0 +1,127 @@
+import pytest
+import responses
+from datiaocha import create_app
+from datiaocha.settings import Settings
+
+ROOT = "https://api.bgm.tv/v0/"
+API = "/api/v3/bangumi/"
+
+
+@pytest.fixture
+def client():
+    return create_app(Settings()).test_client()
+
+
+@responses.activate
+def test_bangumi(client):
+    responses.add(
+        responses.GET,
+        ROOT + "users/sample",
+        json={"id": 11, "nickname": "示例", "username": "sample"},
+    )
+    responses.add(
+        responses.GET,
+        ROOT + "users/sample/collections",
+        json={
+            "data": [
+                {
+                    "subject_id": 123,
+                    "type": 2,
+                    "rate": 9,
+                    "subject": {
+                        "name": "title",
+                        "score": 7.4,
+                        "date": "2020-02-01",
+                        "tags": [{"name": "日常"}],
+                    },
+                },
+                {"subject_id": 456, "type": 1},
+            ],
+            "total": 2,
+        },
+    )
+    u = client.post(API + "profile", json={"q": "https://bgm.tv/user/sample"}).json
+    d = client.post(API + "collections", json={"q": u["username"]}).json
+    assert d["total"] == 2
+    assert d["items"][0] == dict(
+        id="123",
+        type=2,
+        rate=9,
+        comment="",
+        cover=None,
+        title="title",
+        score=7.4,
+        year="2020",
+        tags=["日常"],
+    )
+    assert not d["items"][1]["tags"]
+    assert len(responses.calls) == 2
+    assert "limit=50" in responses.calls[1].request.url
+
+
+@responses.activate
+@pytest.mark.parametrize("code", [404, 429, 503])
+def test_bangumi_status(client, code):
+    responses.add(responses.GET, ROOT + "users/sample/collections", status=code)
+    res = client.post(API + "collections", json={"q": "sample"})
+    assert res.status_code == (502 if code == 503 else code)
+    assert not res.json["ok"] and "items" not in res.json
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"q": "https://example.org/"},
+        {"q": "sample", "offset": -1},
+        {"q": "sample", "offset": "20"},
+        {"q": "sample", "offset": 50000},
+    ],
+)
+def test_bad_page(client, payload):
+    assert client.post(API + "collections", json=payload).status_code == 400
+
+
+@responses.activate
+def test_mirror():
+    c = create_app(Settings(bangumi_mirror=True)).test_client()
+    responses.add(
+        responses.GET,
+        "https://api.bangumi.lol/v0/subjects/11",
+        json={"rating": {"score": 7.3}, "tags": [{"name": "音乐"}]},
+    )
+    assert c.post(API + "subject", json={"q": "11"}).json["score"] == 7.3
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"subject": 42},
+        {"subject": {"date": 99}},
+        {"rate": "10"},
+        {"rate": 11},
+        {"type": True},
+        {"subject": {"score": "9"}},
+        {"subject": {"name_cn": ["a"]}},
+        {"subject": {"tags": 5}},
+        {"subject": {"tags": [{"name": 123}]}},
+    ],
+)
+def test_malformed_subject(client, fields):
+    row = {"subject_id": 101, "type": 2, **fields}
+    responses.add(responses.GET, ROOT + "users/test/collections", json={"total": 1, "data": [row]})
+    assert client.post(API + "collections", json={"q": "test"}).status_code == 502
+
+
+@responses.activate
+def test_bangumi_link_with_query(client):
+    responses.add(responses.GET, ROOT + "users/demo", json={"id": 12, "username": "demo"})
+    res = client.post(API + "profile", json={"q": "https://bgm.tv/user/demo/?ref=profile#info"})
+    assert res.status_code == 200 and res.json["username"] == "demo"
+
+
+@responses.activate
+def test_throttle_hint(client):
+    responses.add(responses.GET, ROOT + "users/test", status=429, headers={"Retry-After": "125"})
+    res = client.post(API + "profile", json={"q": "test"})
+    assert res.status_code == 429 and res.headers["Retry-After"] == "125"

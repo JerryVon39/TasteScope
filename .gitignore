@@ -1,0 +1,38 @@
+# ── 密钥与本地配置（绝不入库）─────────────────────
+.env
+.env.local
+.env.*.local
+
+# ── Python ───────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# ── 运行产物（报告含真实用户数据）────────────────
+/output/
+/logs/
+*.log
+
+# ── 测试生成物（需要时本地重新生成）──────────────
+/tests/e2e/screenshots/
+
+# ── 工具 / 系统 ──────────────────────────────────
+.vscode/
+.claude/
+.DS_Store
+Thumbs.db
+
+.vercel/
+.env.*
+!.env.example
+*.pem
+*.key
+*.rdb
+/archive/
+/.local/
+/pytest-of-*/

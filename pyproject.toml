@@ -1,0 +1,28 @@
+[project]
+name = "tastescope"
+version = "3.0.0"
+description = "TasteScope · 大调查 - Steam / Bangumi 数据调查工具"
+requires-python = ">=3.11"
+dependencies = ["Flask>=3.1.2,<4", "Werkzeug>=3.1,<4", "Jinja2>=3.1,<4", "itsdangerous>=2.2,<3", "requests>=2.32,<3", "certifi>=2024.7", "python-dotenv>=1.0,<2", "PySocks>=1.7,<2", "redis>=5.2,<7"]
+
+[tool.vercel]
+entrypoint = "app:app"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["datiaocha", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B011"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "e2e: 需要启动本地服务器与浏览器的端到端测试",
+]

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ model.name }} · TasteScope · 大调查</title><style>{{ css | safe }}</style></head>
+<body class="{{ platform }}"><main>
+<header><strong>TasteScope · 大调查 / {{ platform }}</strong><h1>{{ model.name }}</h1><p>{{ model.caption }}</p></header>
+{% for block in model.sections %}
+<section><h2>{{ block.title }}</h2><p>{{ block.note }}</p>
+{% for label,value,detail in block.rows %}
+<div><b>{{ label }}</b><span>{{ value }}</span><small>{{ detail }}</small>{% if block.bars %}<i style="width:{{ block.bars[loop.index0] }}%"></i>{% endif %}</div>
+{% endfor %}</section>
+{% endfor %}
+<footer>{{ model.source }}</footer></main></body></html>

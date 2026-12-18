@@ -19,7 +19,7 @@ py -3.14 -m venv .venv
 
 ## 静态版
 
-[Pages 构建说明](PAGES.md)介绍独立静态站。静态版从 `pages/runtime.js` 直接访问 Bangumi，使用本地文件处理 Steam 数据，不使用下列 Flask 路由。
+[Pages 构建说明](PAGES.md)介绍独立静态站。静态版从 `pages/runtime.js` 直接访问 Bangumi，通过 Cloudflare Worker 查询本人 Steam 资料，也可直接导入 JSON，不使用下列 Flask 路由。
 
 ## 模块与接口
 

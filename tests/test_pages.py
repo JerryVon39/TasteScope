@@ -204,3 +204,112 @@ def test_drop_and_example(static_page):
     expect(p.locator("#message")).to_contain_text("无法解析 JSON")
     expect(p.locator(".identity")).to_contain_text("示例游戏库")
     assert calls == []
+
+
+@pytest.mark.e2e
+def test_steam_worker_redirect_and_logout(browser, pages_site):
+    import base64
+    import hashlib
+
+    context = browser.new_context()
+    page = context.new_page()
+    page.set_default_timeout(6000)
+    calls = []
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    worker = json.loads((Path(__file__).resolve().parents[1] / "pages/config.json").read_text())[
+        "worker"
+    ]
+    from mimetypes import guess_type
+
+    from tools.build_pages import site_files
+
+    pages_site = "https://jerryvon39.github.io/TasteScope/"
+    files = site_files()
+    origin = pages_site.split("/TasteScope")[0]
+    challenge = ""
+
+    def handle(route):
+        nonlocal challenge
+        req = route.request
+        if req.url.startswith(pages_site):
+            name = urlparse(req.url).path.removeprefix("/TasteScope/") or "index.html"
+            kind = "text/javascript" if name.endswith(".js") else guess_type(name)[0]
+            return route.fulfill(body=files[name], content_type=kind + "; charset=utf-8")
+        assert req.url.startswith(worker + "/")
+        parsed = urlparse(req.url)
+        headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "POST",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        }
+        if req.method == "OPTIONS":
+            return route.fulfill(status=204, headers=headers)
+        calls.append(parsed.path)
+        if parsed.path == "/start":
+            challenge = parse_qs(parsed.query)["challenge"][0]
+            return route.fulfill(
+                content_type="text/html",
+                body=f"<script>location.replace('{pages_site}#steam-code=test-code')</script>",
+            )
+        assert req.method == "POST"
+        assert "cookie" not in req.headers
+        if parsed.path == "/exchange":
+            body = req.post_data_json
+            assert body["code"] == "test-code"
+            assert (
+                base64.urlsafe_b64encode(hashlib.sha256(body["verifier"].encode()).digest())
+                .decode()
+                .rstrip("=")
+                == challenge
+            )
+            result = {"token": "temporary-test"}
+        else:
+            assert req.headers["authorization"] == "Bearer temporary-test"
+            if parsed.path == "/summary":
+                assert req.post_data_json == {}
+                result = {
+                    "id": "76561198000000001",
+                    "name": "Worker Test",
+                    "games": [{"id": 1, "title": "Example", "minutes": 120}],
+                    "recent": [],
+                    "warnings": [],
+                    "ticket": "test-ticket",
+                }
+            elif parsed.path == "/genres":
+                assert req.post_data_json == {"ticket": "test-ticket", "id": 1}
+                result = {"genres": ["解谜"]}
+            else:
+                assert parsed.path == "/logout"
+                result = {}
+        route.fulfill(json={"ok": True, **result}, headers=headers)
+
+    context.route("**/*", handle)
+    page.goto(pages_site + "#steam")
+    expect(page.locator("#identityAction")).to_contain_text("通过 Steam 登录")
+    page.click("#identityAction")
+    expect(page.locator("#identityAction")).to_contain_text("生成我的报告")
+    assert page.url == pages_site + "#steam"
+    assert not page.evaluate("JSON.stringify(sessionStorage).includes('temporary-test')")
+    page.click("#identityAction")
+    expect(page.locator(".identity")).to_contain_text("Worker Test")
+    page.click("#extend")
+    expect(page.locator(".panels")).to_contain_text("解谜")
+    page.click("#logout")
+    expect(page.locator("#identityAction")).to_contain_text("通过 Steam 登录")
+    expect(page.locator(".identity")).not_to_contain_text("Worker Test")
+    assert calls == ["/start", "/exchange", "/summary", "/genres", "/logout"]
+    assert not errors
+    context.close()
+
+
+def test_rejects_untrusted_worker_origin():
+    from tools.build_pages import site_files
+
+    for url in [
+        "http://tastescope-steam.fake.workers.dev",
+        "https://other.test",
+        "https://tastescope-steam.test.workers.dev/extra",
+    ]:
+        with pytest.raises(ValueError):
+            site_files(url)

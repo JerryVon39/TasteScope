@@ -2,7 +2,7 @@
 
 **Discover your taste through data.** 从数据中发现你的游戏与动画偏好。
 
-[在线使用 TasteScope](https://jerryvon39.github.io/TasteScope/) · [下载源码](https://github.com/JerryVon39/TasteScope/archive/refs/heads/main.zip) · [使用说明](#本地使用) · [问题反馈](https://github.com/JerryVon39/TasteScope/issues) · [部署手册](docs/DEPLOYMENT.md)
+[在线使用 TasteScope](https://jerryvon39.github.io/TasteScope/) · [下载源码](https://github.com/JerryVon39/TasteScope/archive/refs/heads/main.zip) · [使用说明](#本地使用) · [问题反馈](https://github.com/JerryVon39/TasteScope/issues) · [Workers 部署手册](docs/WORKERS.md)
 
 TasteScope 将 Steam 游戏库和 Bangumi 动画收藏整理成可交互的个人报告。你可以比较游戏时长、发现自己评分高于平台的作品，或导出匿名的 HTML、PNG 和 PDF。Windows 可一键启动，也支持 Python 3.11+。前端无需构建。
 
@@ -14,16 +14,16 @@ TasteScope 将 Steam 游戏库和 Bangumi 动画收藏整理成可交互的个�
 
 | 入口 | Bangumi | Steam | 适合场景 |
 | --- | --- | --- | --- |
-| [在线静态版](https://jerryvon39.github.io/TasteScope/) | [直接查询](https://jerryvon39.github.io/TasteScope/#bangumi) | [导入 JSON](https://jerryvon39.github.io/TasteScope/#steam) | 免安装，报告在浏览器生成 |
+| [在线版](https://jerryvon39.github.io/TasteScope/) | [直接查询](https://jerryvon39.github.io/TasteScope/#bangumi) | [官方登录或导入 JSON](https://jerryvon39.github.io/TasteScope/#steam) | 免安装，报告在浏览器生成 |
 | `start-pages.bat` | 浏览器直连 | 导入 JSON | 预览 GitHub Pages 静态站，无需 Flask 或 Redis |
 | `start.bat` | Python 查询 | 在线查询、类型分析、导出 JSON | 本地完整分析和分平台保存 |
 
-静态版默认打开 Bangumi。选择 Steam 后，可点击“如何获取？”下载虚构示例，或导入本地版的游戏库。参见 [构建、导入与发布说明](docs/PAGES.md)。
+在线版默认打开 Bangumi。在 Steam 页通过官方登录确认身份，返回后点“生成我的报告”。也可以导入本地版的游戏库。参见 [构建、导入与发布说明](docs/PAGES.md)。
 
 ## 本地使用
 
 1. 下载并解压源码，在项目根目录双击 `start.bat`。第一次运行时会检查依赖。命令行也可执行 `py -3.14 -m pip install -r requirements.txt` 和 `py -3.14 -m datiaocha --open`。
-2. 打开 [本地页面](http://127.0.0.1:3456/)。两个平台都提供可交互的虚构样例。查询时粘贴个人主页链接或输入账号。
+2. 打开 [本地页面](http://127.0.0.1:3456/)。两个平台均提供维护者授权的公开账号快照。查询时粘贴个人主页链接或输入账号。
 3. Steam 需要在项目根目录的 `.env` 中填写 `STEAM_API_KEY`，可在 [Steam 开发者页面](https://steamcommunity.com/dev/apikey)申请。仅在文件不存在时复制 `.env.example`。Bangumi 无需密钥。修改配置后停止并重新启动服务。
 4. 选择“导出报告”预览。可保存 HTML 到本机目录、下载 HTML、生成 PNG 长图，或使用系统打印另存为 PDF。按 Ctrl+C 停止本地服务。
 
@@ -78,4 +78,4 @@ python -m datiaocha --open
 
 根目录 `app.py` 是独立的 Vercel 入口。前端源码位于 `public/`。公网版使用 Steam 官方身份验证，登录后只允许为本人生成报告。Bangumi 的公开收藏可直接查询。报告仅在浏览器中生成，不提供文件上传或服务器保存。
 
-公网部署需要配置签名密钥、正式来源、数据处理地区、Bangumi 开发者标识及共享 Redis。未设置 Steam API Key 时关闭在线 Steam 登录。保留本地版不依赖 Redis 的启动方式。完整说明见 [部署手册](docs/DEPLOYMENT.md)。当前 [GitHub Pages 站点](https://jerryvon39.github.io/TasteScope/) 使用静态版，不需要这套服务端配置。
+公网部署需要配置签名密钥、正式来源、数据处理地区、Bangumi 开发者标识及共享 Redis。未设置 Steam API Key 时关闭在线 Steam 登录。保留本地版不依赖 Redis 的启动方式。完整说明见 [Workers 部署手册](docs/WORKERS.md)。当前 [GitHub Pages 站点](https://jerryvon39.github.io/TasteScope/) 由 GitHub Pages 和 Cloudflare Workers 提供，不需要这套服务端配置。

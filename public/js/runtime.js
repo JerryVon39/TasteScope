@@ -38,3 +38,7 @@ export async function reportStyles() {
   if (!resp.ok) throw Error('报告样式加载失败，请重试。')
   return resp.text()
 }
+
+export function loginURLAllowed(url) {
+  return url.origin === 'https://steamcommunity.com' && url.pathname === '/openid/login'
+}

@@ -1,0 +1,28 @@
+# TasteScope · Steam 在线查询
+
+[进入 Steam 页](https://jerryvon39.github.io/TasteScope/#steam) 后，点击“通过 Steam 登录”。只在 steamcommunity.com 输入凭证。确认后会回到 TasteScope，点击“生成我的报告”主动读取自己的公开数据。游戏详情或时长未公开时只能显示可见的部分。
+
+## 数据路径
+
+1. 页面生成一次性随机验证串，将摘要传给 Worker。Worker 生成带时效的加密登录 Cookie，引导浏览器访问 Steam 官方 OpenID 页面。
+2. 回调检查固定提供方、声明身份、签名字段、回调地址、时间和一次性标记。Worker 向 Steam 直接验证签名。成功时仅将有效期 90 秒、绑定验证串的加密授权码放入回跳片段。前端先清除地址栏片段，再交换短期凭证。
+3. 短期凭证只在页面内存中保存，最长一小时。刷新后需重新登录。退出会撤销服务端会话并清空页面中的个人游戏报告。不要分享登录链接、回调 URL 或请求头。
+4. Worker 只查询已验证 SteamID，返回资料、游戏库和近期记录。类型查询限该会话最近报告中按时长排名前 30 的已玩游戏，凭证有效期 30 分钟。游戏详情无法读取时仍可生成基础报告。
+5. 公开示例来自维护者授权发布的固定快照，保留游戏和动画清单、游玩时长、评分与标签，不含短评、签名或凭证。示例不代表登录状态。普通访客的查询不会更新示例。
+6. JSON 导入、统计、HTML、PNG 和打印仍在浏览器内完成。Bangumi 继续由浏览器直接访问官方 API。Python 本地完整版及 Flask 自托管入口独立运行。
+
+## 服务端配置
+
+- Worker 入口在 `worker/index.mjs`，使用 SQLite Durable Object 管理跨请求配额、过期和一次性验证。同一来源每分钟 90 次请求，其中登录相关操作每分钟 15 次。同一账号每分钟最多 5 次基础查询。全站类型查询每分钟 120 次。每次主查询预留 3 次 Steam Web API 调用，在覆盖最近 24 小时的小时桶内预留上限为 90,000 次。不要用同一个 Key 在其他应用大量调用。
+- 持久状态只包含摘要、短期会话标记和计数。过期项定时清理。公开游戏类型允许缓存 7 天。个人资料与游戏库不进入 Durable Object 或共享缓存。Cloudflare、GitHub 和 Steam 仍可能处理基础设施日志。
+- `STEAM_API_KEY` 与 `TOKEN_KEY` 必须作为 Worker Secret 存放。后者使用独立随机值，至少 40 个字符，轮换后所有旧凭证失效。不要把它们写入 Pages 构建、GitHub 仓库或 wrangler.jsonc。
+- `pages/config.json` 仅保存公开的 Worker HTTPS 来源。自托管需要同时调整 `worker/wrangler.jsonc` 的 SITE_URL、`pages/runtime.js` 的正式站来源和路径、构建器的域名校验及对应测试。自托管前应换成自己的示例或移除示例快照。不要让其他项目在同一站点来源运行不受信任的脚本。
+- 默认只在 TasteScope 的正式地址启用登录。预览服务器和其他站点不接入此服务。若服务不可达，可直接导入 JSON，或通过 Python 本地版完成查询。
+
+## 开发及发布
+
+使用 Node 24+ 和 Wrangler 4。先运行 `node --test tests/worker.test.mjs` 及完整项目测试，再执行 `wrangler deploy --dry-run -c worker/wrangler.jsonc` 检查构建。部署时先确认目标 Cloudflare 账号、脚本名和授权范围。使用 `wrangler deploy -c worker/wrangler.jsonc` 发布 Worker。首次部署后通过 Wrangler 的 secret put 命令分别设置上述两个 Secret。验证 /health、登录跳转、未登录拒绝和跨域预检后，再按 [Pages 说明](PAGES.md)发布前端。
+
+GitHub Actions 仅发布静态内容，不持有 Cloudflare 管理令牌。若需暂停登录，可清空 pages/config.json 的 worker 值并重新构建 Pages，服务端应单独停用或移除 Steam API Key。免费套餐额度由平台管理，超额可能导致暂时无法查询。
+
+[Steam 官方身份验证说明](https://partner.steamgames.com/doc/features/auth) · [Steam 数据条款](https://steamcommunity.com/dev/apiterms) · [Workers 限制](https://developers.cloudflare.com/workers/platform/limits/) · [Durable Objects 计费](https://developers.cloudflare.com/durable-objects/platform/pricing/)

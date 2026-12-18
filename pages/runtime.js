@@ -1,10 +1,97 @@
-// GitHub Pages 静态环境。仅访问 Bangumi 官方公开 API，不带 Cookie。
+// GitHub Pages 静态环境。Bangumi 直连，Steam 只使用构建时指定的 Worker。
 export const pages = true
-export async function health() {
-  return { version: '3.0.0', pages: true, local: false, steam: false, public: false }
+const worker = '' // configured during Pages build
+const enabled =
+  Boolean(worker) &&
+  location.origin === 'https://jerryvon39.github.io' &&
+  ['/TasteScope/', '/TasteScope/index.html'].includes(location.pathname)
+let session = ''
+const verifierKey = 'tastescope:steam:proof'
+const encode = (bytes) =>
+  btoa(String.fromCharCode(...bytes))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replaceAll('=', '')
+async function steamRequest(action, body, signal) {
+  if (!enabled) throw Error('当前未开启 Steam 在线服务，请导入 JSON。')
+  const headers = { 'Content-Type': 'application/json' }
+  if (session) headers.Authorization = 'Bearer ' + session
+  const r = await fetch(worker + '/' + action, {
+    method: 'POST',
+    body: JSON.stringify(body),
+    headers,
+    credentials: 'omit',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+    signal,
+  })
+  const data = await r.json()
+  if (!r.ok || data.ok !== true) {
+    if (r.status === 401) session = ''
+    const err = Error(data.error || 'Steam 服务暂时不可用。')
+    err.status = r.status
+    if (r.status === 429) err.wait = delaySeconds(r.headers.get('Retry-After'))
+    throw err
+  }
+  return data
 }
-export async function authRequest() {
-  throw Error('静态版不使用账号登录。')
+export async function health() {
+  const info = {
+    version: '3.0.0',
+    pages: true,
+    local: false,
+    public: enabled,
+    steam: enabled,
+    logged_in: false,
+  }
+  if (!enabled) return info
+  const match = /^#steam-(code=(.*)|failed|cancel)$/.exec(location.hash)
+  if (!match) return info
+  history.replaceState(null, '', location.pathname + '#steam')
+  try {
+    const verifier = sessionStorage.getItem(verifierKey)
+    sessionStorage.removeItem(verifierKey)
+    if (!match[2] || !verifier || match[2].length > 4096) throw Error()
+    const result = await steamRequest(
+      'exchange',
+      { code: match[2], verifier },
+      AbortSignal.timeout(15000),
+    )
+    if (!result.token) throw Error()
+    session = result.token
+    info.logged_in = true
+    info.notice = 'Steam 登录成功，点击“生成我的报告”开始查询。'
+  } catch {
+    info.notice =
+      match[1] === 'cancel'
+        ? '已取消登录。'
+        : 'Steam 验证失败或凭证已超时，请重新登录。也可以导入 JSON。'
+  }
+  return info
+}
+export function loginURLAllowed(url) {
+  return enabled && url.origin === worker && url.pathname === '/start'
+}
+export async function authRequest(action) {
+  if (!enabled) throw Error('Steam 在线功能暂不可用。')
+  if (action === 'logout') {
+    try {
+      await steamRequest('logout', {}, AbortSignal.timeout(10000))
+    } finally {
+      session = ''
+    }
+    return { ok: true }
+  }
+  const verifier = encode(crypto.getRandomValues(new Uint8Array(32)))
+  const challenge = encode(
+    new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))),
+  )
+  try {
+    sessionStorage.setItem(verifierKey, verifier)
+  } catch {
+    throw Error('登录需要浏览器允许本标签页的临时存储。')
+  }
+  return { url: worker + '/start?challenge=' + challenge }
 }
 const base = 'https://api.bgm.tv/v0/'
 const invalid = () => {
@@ -75,7 +162,12 @@ async function get(path, signal) {
   }
   return object(await res.json())
 }
-export async function request(path, { q, offset }, signal) {
+export async function request(path, payload, signal) {
+  const { q, offset } = payload
+  if (enabled && path === 'steam/summary') return steamRequest('summary', {}, signal)
+  if (enabled && path === 'steam/genres')
+    return steamRequest('genres', { ticket: payload.ticket, id: payload.id }, signal)
+
   if (path === 'bangumi/profile') {
     const user = await get(`users/${username(q)}`, signal)
     const id = String(int(user.id))

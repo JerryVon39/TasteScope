@@ -38,3 +38,8 @@ Thumbs.db
 /pytest-of-*/
 
 /dist/
+
+.wrangler/
+.dev.vars*
+node_modules/
+/cf-dry/

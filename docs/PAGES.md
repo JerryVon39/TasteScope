@@ -2,7 +2,7 @@
 
 [打开 TasteScope](https://jerryvon39.github.io/TasteScope/) · [Steam 文件分析](https://jerryvon39.github.io/TasteScope/#steam)
 
-第一阶段提供浏览器直连 Bangumi 和 Steam 游戏库文件分析。静态站不依赖 Flask、Redis、Vercel、Cloudflare 或服务器密钥。Python 本地完整版保留直接查询两个平台的能力。
+正式站提供浏览器直连 Bangumi、Steam 官方身份验证和游戏库文件分析。只有 Steam 登录查询需要 Cloudflare Workers。静态资源与 JSON 导入不依赖 Flask、Redis 或 Vercel。Python 本地完整版保留直接查询两个平台的能力。
 
 ![Steam 数据导入](report-previews/pages-steam.png)
 
@@ -20,6 +20,10 @@
 收藏按条目 ID 检查重复和总数变化，读取中断时可重试。评分与标签默认以看过的作品为分析范围，可切换为全部收藏。网络、跨域策略或官方限流可能影响直连。若无法访问，可使用 Python 本地版。静态版不自动向第三方镜像转发数据。
 
 ## Steam
+
+正式站点击“通过 Steam 登录”，确认地址为 steamcommunity.com。登录后返回 TasteScope，点击“生成我的报告”读取本人公开资料。需要时点“分析游戏类型”。本地预览保留 JSON 功能，不向生产 Worker 发起请求。参见 [Worker 配置](WORKERS.md)。
+
+### 不登录时使用 JSON
 
 1. 如果只想试用，打开 Steam → 如何获取？→ 下载示例 JSON，然后选择下载的文件或拖到导入区域。
 2. 如需分析自己的游戏库，用本地完整版按 [README](../README.md) 配置 Steam Web API 密钥，查询自己的公开游戏详情。想保留类型数据时先点“分析游戏类型”。
@@ -48,7 +52,7 @@
 }
 ```
 
-不要选择 .env、密钥、Cookie 或 HTML 报告。静态版没有 Steam 登录或在线查号功能，未来的 Workers 接口需要单独实施。
+不要选择 .env、密钥、Cookie 或 HTML 报告。不需要为在线版输入 Steam API Key。
 
 ## 构建与发布
 
@@ -63,7 +67,7 @@
 在安装 [开发依赖](CONTRACTS.md) 和 Chromium 后运行以下命令。
 
 ```sh
-node --test tests/stats.test.mjs tests/pages.test.mjs
+node --test tests/stats.test.mjs tests/pages.test.mjs tests/worker.test.mjs
 python -m pytest tests/test_pages.py tests/e2e/test_ui.py::test_python_export_to_static_site -W error
 ```
 

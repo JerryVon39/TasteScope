@@ -33,3 +33,9 @@ CHANGELOG.md
 /dist/
 /pages/
 start-pages.bat
+
+worker/
+.wrangler/
+.dev.vars*
+node_modules/
+cf-dry/

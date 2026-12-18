@@ -1,0 +1,11 @@
+{
+  "name": "tastescope-steam",
+  "main": "index.mjs",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": { "SITE_URL": "https://jerryvon39.github.io/TasteScope/" },
+  "durable_objects": { "bindings": [{ "name": "GUARD", "class_name": "Guard" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Guard"] }]
+}

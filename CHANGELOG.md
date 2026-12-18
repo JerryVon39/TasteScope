@@ -1,5 +1,11 @@
 # TasteScope · 版本记录
 
+## GitHub Pages 第二阶段
+
+- 通过 Cloudflare Workers 接入 Steam OpenID，只查询已验证的本人账号。保留 JSON 导入和 Python 完整版。
+- 使用 SQLite Durable Object 共享限流和登录凭证状态。加入短时授权码、退出撤销、游戏类型白名单和跨域测试。
+- 示例更新为站点维护者授权的 Steam 与 Bangumi 公开快照，不含短评或签名。
+
 ## GitHub Pages 第一阶段
 
 - 新增独立静态构建、本机子路径预览和手动发布工作流。保留 Python 完整版。

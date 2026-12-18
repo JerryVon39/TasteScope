@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import tempfile
 import webbrowser
 import zipfile
@@ -30,7 +31,24 @@ POLICY = (
 )
 
 
-def site_files():
+def site_files(worker_url=None):
+    if worker_url is None:
+        worker_url = json.loads((ROOT / "pages" / "config.json").read_text(encoding="utf8"))[
+            "worker"
+        ]
+    if worker_url and not re.fullmatch(
+        r"https://tastescope-steam[.][a-z0-9-]+[.]workers[.]dev", worker_url
+    ):
+        raise ValueError("Unexpected Worker origin")
+    policy = (
+        POLICY.replace(
+            "connect-src 'self' https://api.bgm.tv",
+            "connect-src 'self' https://api.bgm.tv " + worker_url,
+        )
+        if worker_url
+        else POLICY
+    )
+
     files = {}
     for name in ASSETS:
         path = ROOT / "pages" / "runtime.js" if name == "js/runtime.js" else ROOT / "public" / name
@@ -38,6 +56,9 @@ def site_files():
             raise ValueError(f"Unexpected asset path {name}")
         source = path.read_text(encoding="utf-8")
         if name == "js/runtime.js":
+            if "const worker = ''" not in source:
+                raise ValueError("Missing Worker configuration")
+            source = source.replace("const worker = ''", "const worker = " + json.dumps(worker_url))
             css = (ROOT / "public/css/report.css").read_text(encoding="utf8")
             source += "\nexport function reportStyles(){return " + json.dumps(css) + "}\n"
         if name == "index.html":
@@ -47,7 +68,7 @@ def site_files():
             source = source.replace(
                 head,
                 head
-                + f'\n<meta name="referrer" content="no-referrer">\n<meta http-equiv="Content-Security-Policy" content="{POLICY}">',
+                + f'\n<meta name="referrer" content="no-referrer">\n<meta http-equiv="Content-Security-Policy" content="{policy}">',
             )
         if any(
             term in source

@@ -22,7 +22,7 @@ jobs:
           node-version: '24'
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m playwright install --with-deps chromium
-      - run: node --test tests/stats.test.mjs tests/pages.test.mjs
+      - run: node --test tests/stats.test.mjs tests/pages.test.mjs tests/worker.test.mjs
       - run: python -m pytest tests/test_pages.py -W error
       - run: python tools/build_pages.py
       - uses: actions/upload-pages-artifact@v4

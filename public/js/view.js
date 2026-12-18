@@ -72,9 +72,12 @@ export function render(s) {
     root.innerHTML = `<div class="card"><h3>${esc(data.name)}</h3><p class="note">暂未取得收藏数据。</p><button id="reset">查看示例</button></div>`
     return
   }
-  const profileUrl = steam
-    ? 'https://steamcommunity.com/profiles/' + encodeURIComponent(data.id)
-    : 'https://bgm.tv/user/' + encodeURIComponent(data.username)
+  const profileUrl =
+    demo && data.asOf && steam
+      ? 'https://steamcommunity.com/id/' + encodeURIComponent(data.id) + '/'
+      : steam
+        ? 'https://steamcommunity.com/profiles/' + encodeURIComponent(data.id)
+        : 'https://bgm.tv/user/' + encodeURIComponent(data.username)
   const iconSet = steam ? ['pad', 'clock', 'pulse', 'graph'] : ['tv', 'clock', 'star', 'graph']
   const canExtend = steam
     ? data.ticket
@@ -82,7 +85,7 @@ export function render(s) {
       data.items.some((x) => !x.full && !x.unavailable && (!s.scope || x.type === s.scope))
   root.innerHTML = `<div class="profile"><div class="identity">
  <span class="avatar">${esc(Array.from(data.name)[0] || '?')}${picture(data.avatar, 'face')}</span><div><h2>${esc(data.name)} <span class="badge">${demo ? '示例报告' : data.complete ? '调查报告' : '部分数据'}</span></h2>
- <p class="detail">${esc(s.caption)}${!demo && data.id ? ' · ' + `<a class="profileLink" href="${profileUrl}" target="_blank" rel="noreferrer">${esc(data.username || data.id)} ↗</a>` : ''}</p></div></div>
+ <p class="detail">${esc(s.caption)}${data.asOf || (!demo && data.id) ? ' · ' + `<a class="profileLink" href="${profileUrl}" target="_blank" rel="noreferrer">${esc(data.username || data.id)} ↗</a>` : ''}</p></div></div>
  <div class="tools">
  ${!demo ? '<button id="reset">查看示例</button>' : ''}
  ${!steam ? `<select id="analysis" aria-label="分析范围">${options(states, s.scope)}</select>` : ''}
@@ -113,7 +116,7 @@ export function list(s) {
       .slice((s.page - 1) * 12, s.page * 12)
       .map((e) => {
         const [name, v, d] = e.cells
-        return `<div class="row">${s.demo ? `<b>${esc(name)}</b>` : `<a href="${base}${encodeURIComponent(e.id)}" target="_blank" rel="noreferrer">${picture(e.cover, 'cover')}${esc(name)} ↗</a>`}<span>${esc(v)}</span><small>${esc(d)}${e.comment ? ' · ' + esc(e.comment) : ''}</small></div>`
+        return `<div class="row">${s.demo && !s.data.asOf ? `<b>${esc(name)}</b>` : `<a href="${base}${encodeURIComponent(e.id)}" target="_blank" rel="noreferrer">${picture(e.cover, 'cover')}${esc(name)} ↗</a>`}<span>${esc(v)}</span><small>${esc(d)}${e.comment ? ' · ' + esc(e.comment) : ''}</small></div>`
       })
       .join('') +
     `<div class="pager"><button id="prev" ${s.page === 1 ? 'disabled' : ''}>上一页</button><span>${s.page} / ${pages} · 共 ${count} 项</span><button id="next" ${s.page === pages ? 'disabled' : ''}>下一页</button></div>`

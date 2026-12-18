@@ -58,7 +58,7 @@ def check(bundle=False):
     actual = {p.relative_to(ROOT).as_posix() for p in (ROOT / "public").rglob("*") if p.is_file()}
     if actual != PUBLIC or not (PUBLIC | RUNTIME) <= files:
         raise SystemExit("Unexpected public files or missing application files")
-    allowed_roots = {"datiaocha", "public", "docs", "scripts", "tests", "tools", "pages"}
+    allowed_roots = {"datiaocha", "public", "docs", "scripts", "tests", "tools", "pages", "worker"}
     allowed_files = RUNTIME | {
         ".github/workflows/ci.yml",
         ".github/workflows/pages.yml",
@@ -84,6 +84,8 @@ def check(bundle=False):
             in {"archive", "output", "logs", ".vercel", ".local", ".venv", "pytest-of-1"}
             or name.startswith("tests/e2e/screenshots/")
             or p.suffix in {".key", ".pem", ".log", ".rdb"}
+            or p.name.startswith(".dev.vars")
+            or (name.startswith("worker/") and p.suffix not in {".mjs", ".jsonc", ".md"})
             or (p.name.startswith(".env") and name != ".env.example")
         ):
             raise SystemExit(f"Private path in release inputs: {name}")

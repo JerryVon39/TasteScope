@@ -1,4 +1,4 @@
-import { pages, request, authRequest, health } from './runtime.js'
+import { pages, request, authRequest, health, loginURLAllowed } from './runtime.js'
 import { snapshotJSON, readSteamFile } from './steam-file.js'
 import { steamStats, bangumiStats, states } from './stats.js'
 
@@ -58,6 +58,8 @@ async function api(path, payload, signal) {
     return await request(path, payload, controller.signal)
   } catch (e) {
     if (e.name === 'AbortError') throw Error('请求超时，请检查网络或稍后重试。')
+    if (pages && path.startsWith('steam/') && (e instanceof TypeError || e instanceof SyntaxError))
+      throw Error('Steam 在线服务连接失败，请稍后再试或导入 JSON。')
     if (e instanceof TypeError || e instanceof SyntaxError)
       throw Error(
         pages
@@ -149,7 +151,7 @@ function update() {
         .join(' · ')
     : `Bangumi 动画报告 · 分析范围 ${states[scope]}${data.complete ? '' : ` · 仅读取 ${data.items.length}/${data.total ?? '未知'}`}`
   if (data.imported) state.caption += ' · JSON 导入'
-  if (state.demo) state.caption += ' · 虚构数据'
+  if (state.demo) state.caption += data.asOf ? ' · 公开快照 ' + data.asOf : ' · 示例文件'
   render(state)
   if ($('transfer'))
     $('transfer').hidden = !(config.local && steam && !state.demo && (data.games || data.recent))
@@ -170,7 +172,7 @@ function setData(platform, data, demo = false) {
   update()
 }
 function selectedPlatform() {
-  if (location.hash === '#steam') return 'steam'
+  if (location.hash === '#steam' || location.hash.startsWith('#steam-')) return 'steam'
   return pages || location.hash === '#bangumi' ? 'bangumi' : 'steam'
 }
 function switchPlatform(reset = false) {
@@ -446,6 +448,12 @@ function accessView() {
       ? 'Steam 已登录。点击下方按钮读取你的公开游戏资料。'
       : '通过 Steam 官方页面确认身份，只生成你自己的报告。'
   $('identityAction').firstChild.textContent = config.logged_in ? '生成我的报告 ' : '通过 Steam 登录 '
+  if (pages) {
+    $('hint').textContent = '仅查询本人公开数据，也可直接导入 JSON。'
+    $('steamInfo').textContent = config.logged_in
+      ? 'Steam 已登录 · 仅本次页面有效'
+      : '通过 Steam 官方页面验证身份，本站不接收密码。'
+  }
   $('identityAction').hidden = !config.steam
   $('logout').hidden = !config.logged_in
 }
@@ -462,8 +470,7 @@ $('identityAction').onclick = async () => {
   try {
     const data = await authRequest('login')
     const url = new URL(data.url)
-    if (url.origin !== 'https://steamcommunity.com' || url.pathname !== '/openid/login')
-      throw Error('登录地址无效。')
+    if (!loginURLAllowed(url)) throw Error('登录地址无效。')
     location.assign(url.href)
   } catch (e) {
     $('identityAction').disabled = false
@@ -514,6 +521,21 @@ const ready = health()
       $('processing').textContent = $('privacy').textContent
       $('retention').textContent =
         '浏览器仅保留主题偏好。刷新后清除本页数据。托管平台会收到网页访问请求，Bangumi 和图片服务器会收到相应的查询和图片请求。'
+      if (info.steam) {
+        $('mode').textContent = 'GitHub Pages · Cloudflare Workers'
+        $('steamGuide').textContent =
+          '通过 Steam 登录后点击“生成我的报告”。仅可读取本人的公开游戏详情。会话最多一小时，刷新页面后请重新登录。'
+        $('config').textContent = '不登录也可以选择或拖放 JSON 文件，文件只在本机解析。'
+        $('privacy').textContent =
+          '在线查询通过 Cloudflare Workers 访问 Steam。JSON 分析在浏览器本地完成。Bangumi 直连官方公开接口。'
+        $('processing').textContent =
+          $('privacy').textContent + ' 登录会跳转 Steam 官方页面，站点不收集密码。头像和封面来自各平台。'
+        $('retention').textContent =
+          '临时验证串保存在标签页，登录凭证只保存在当前页面内存。Cloudflare 处理登录和请求，保存限流摘要、一次性验证与会话标记，过期后定期清理。会话最长 1 小时，汇总配额最长 25 小时，公开游戏类型缓存 7 天。个人查询结果不写入数据库。公开示例为经本人授权的固定快照，随仓库发布。'
+        $('regions').textContent =
+          '站点托管及登录依赖 GitHub、Cloudflare 和 Steam，服务商可能在不同地区处理请求及访问日志。'
+        if (info.notice) status(info.notice)
+      }
     } else if (info.public) {
       $('steamGuide').textContent =
         '先在 Steam 官方页面登录，返回后点击“生成我的报告”。仅能读取本人的公开游戏详情。'

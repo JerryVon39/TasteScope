@@ -34,3 +34,20 @@ def browser():
         instance = p.chromium.launch()
         yield instance
         instance.close()
+
+
+@pytest.fixture(scope="session")
+def pages_site(tmp_path_factory):
+    from threading import Thread
+
+    from tools.build_pages import PREFIX, build, preview_server
+
+    files = build(tmp_path_factory.mktemp("pages"))
+    with preview_server(files) as server:
+        thread = Thread(target=server.serve_forever, daemon=True, kwargs={"poll_interval": 0.05})
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}{PREFIX}"
+        finally:
+            server.shutdown()
+            thread.join(3)

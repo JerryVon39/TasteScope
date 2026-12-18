@@ -812,3 +812,63 @@ footer #mode {
     font-size: 13px;
   }
 }
+
+#dropZone {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  background: var(--panel);
+  color: var(--dim);
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 58%, transparent);
+  border-radius: 16px;
+  padding: 12px;
+  font-size: 14px;
+}
+#dropZone.over {
+  border-style: solid;
+  outline: 4px solid var(--soft);
+}
+#howFile {
+  margin-left: auto;
+  margin-right: 6px;
+}
+#importGuide p,
+#importGuide li {
+  margin: 12px 0;
+  color: var(--dim);
+}
+#importGuide a {
+  display: inline;
+  white-space: normal;
+  color: var(--accent);
+}
+#importGuide .close {
+  float: right;
+}
+#importGuide ol {
+  padding-left: 1.5em;
+}
+@media (max-width: 900px) {
+  #dropZone > span {
+    display: none;
+  }
+}
+@media (max-width: 400px) {
+  #dropZone {
+    padding: 8px;
+    gap: 6px;
+  }
+  #chooseFile {
+    padding: 8px 10px;
+  }
+}
+
+@media (max-width: 720px) {
+  #headline {
+    text-wrap: balance;
+  }
+  #headline em {
+    white-space: nowrap;
+  }
+}

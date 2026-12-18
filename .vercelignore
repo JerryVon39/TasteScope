@@ -29,3 +29,7 @@ start.bat
 requirements-dev.txt
 README.md
 CHANGELOG.md
+
+/dist/
+/pages/
+start-pages.bat

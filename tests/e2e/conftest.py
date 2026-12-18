@@ -79,7 +79,7 @@ def site(tmp_path, monkeypatch, request):
     monkeypatch.setattr(
         SteamClient,
         "get_recently_played",
-        lambda *_: [{"appid": i, "playtime_2weeks": 10} for i in range(12)],
+        lambda *_: [{"appid": i + 1, "playtime_2weeks": 10} for i in range(12)],
     )
     monkeypatch.setattr(SteamClient, "get_game_genres", lambda *_: ["解谜", "冒险"])
     app = create_app(

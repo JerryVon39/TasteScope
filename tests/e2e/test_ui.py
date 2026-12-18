@@ -212,3 +212,26 @@ def test_resume_after_switch(page, site):
     page.click("#retry")
     expect(page.locator(".badge")).to_have_text("调查报告")
     expect(page.locator(".identity")).to_contain_text("slow")
+
+
+def test_python_export_to_static_site(page, pages_site):
+    import json
+
+    search(page)
+    page.click("#extend")
+    expect(page.locator(".panels")).to_contain_text("解谜")
+    with page.expect_download() as dl:
+        page.click("#transfer")
+    data = dl.value.path().read_text(encoding="utf8")
+    assert "星野" not in data and UID not in data and "ticket" not in data
+    assert json.loads(data)["games"][0]["genres"] == ["解谜", "冒险"]
+    before = page.locator(".metrics").inner_text()
+    page.goto(pages_site + "#steam")
+    page.set_input_files(
+        "#steamFile",
+        {"name": "games.json", "mimeType": "application/json", "buffer": data.encode()},
+    )
+    expect(page.locator("#message")).to_contain_text("未上传")
+    expect(page.locator(".panels")).to_contain_text("解谜")
+    expect(page.locator("#extend")).to_have_count(0)
+    assert page.locator(".metrics").inner_text() == before

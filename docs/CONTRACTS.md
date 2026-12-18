@@ -17,6 +17,10 @@ py -3.14 -m venv .venv
 
 `scripts/test.bat` 优先使用本地虚拟环境，依次执行严格模式 pytest 与 Node 统计测试。浏览器用例可用 `scripts/e2e.bat` 单独执行。两套浏览器测试共享 Chromium 进程，隔离上下文。公网测试使用临时 HTTPS 和模拟 OpenID 响应，不会发送真实账号或调用外部平台。
 
+## 静态版
+
+[Pages 构建说明](PAGES.md)介绍独立静态站。静态版从 `pages/runtime.js` 直接访问 Bangumi，使用本地文件处理 Steam 数据，不使用下列 Flask 路由。
+
 ## 模块与接口
 
 `datiaocha.web.create_app(settings, local=False)` 默认不注册保存路由。本地启动器显式传入 local=True。前端调用同源接口，除健康检查和认证回调外均为 POST JSON，错误结构为 `{ok:false,error:string}`。服务不会接受客户端传入的上游地址。

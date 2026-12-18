@@ -1,3 +1,5 @@
+import { pages, request, authRequest, health } from './runtime.js'
+import { snapshotJSON, readSteamFile } from './steam-file.js'
 import { steamStats, bangumiStats, states } from './stats.js'
 
 import { documentModel, download, poster, offline } from './report.js'
@@ -53,24 +55,15 @@ async function api(path, payload, signal) {
   signal?.throwIfAborted()
   signal?.addEventListener('abort', cancel)
   try {
-    const resp = await fetch('/api/v3/' + path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    })
-    const data = await resp.json()
-    if (!resp.ok || !data.ok) {
-      const err = Error(data.error || '请求失败，请重试。')
-      err.status = resp.status
-      err.wait = resp.status === 429 ? Number(resp.headers.get('Retry-After')) || 60 : 0
-      throw err
-    }
-    return data
+    return await request(path, payload, controller.signal)
   } catch (e) {
     if (e.name === 'AbortError') throw Error('请求超时，请检查网络或稍后重试。')
     if (e instanceof TypeError || e instanceof SyntaxError)
-      throw Error('无法连接本地服务，请检查启动窗口。')
+      throw Error(
+        pages
+          ? '无法读取 Bangumi 官方接口。请检查网络或跨域访问限制，也可以使用 Python 本地版。'
+          : '无法连接服务，请检查网络或启动窗口。',
+      )
     throw e
   } finally {
     clearTimeout(timer)
@@ -98,8 +91,9 @@ function status(message = '', again = null, wait = 0) {
   state.retryAt = Date.now() + wait * 1000
   retryLabel()
   $('q').readOnly = !!job
+  $('chooseFile').disabled = !!job
   $('identityAction').disabled = !!job || wait > 0 || !config.steam
-  for (const id of ['export', 'analysis']) if ($(id)) $(id).disabled = !!job
+  for (const id of ['export', 'analysis', 'transfer']) if ($(id)) $(id).disabled = !!job
 }
 function stop() {
   job?.controller.abort()
@@ -154,8 +148,11 @@ function update() {
         .filter(Boolean)
         .join(' · ')
     : `Bangumi 动画报告 · 分析范围 ${states[scope]}${data.complete ? '' : ` · 仅读取 ${data.items.length}/${data.total ?? '未知'}`}`
+  if (data.imported) state.caption += ' · JSON 导入'
   if (state.demo) state.caption += ' · 虚构数据'
   render(state)
+  if ($('transfer'))
+    $('transfer').hidden = !(config.local && steam && !state.demo && (data.games || data.recent))
   if (job) status($('message').textContent)
   else retryLabel()
 }
@@ -172,6 +169,10 @@ function setData(platform, data, demo = false) {
   }
   update()
 }
+function selectedPlatform() {
+  if (location.hash === '#steam') return 'steam'
+  return pages || location.hash === '#bangumi' ? 'bangumi' : 'steam'
+}
 function switchPlatform(reset = false) {
   if ($('preview').open) $('preview').close()
   if (state && !reset) {
@@ -184,7 +185,7 @@ function switchPlatform(reset = false) {
     })
   }
   stop()
-  const steam = location.hash !== '#bangumi'
+  const steam = selectedPlatform() === 'steam'
   const platform = steam ? 'steam' : 'bangumi'
   document.body.dataset.platform = platform
   for (const id of ['steam', 'bangumi']) $(id).toggleAttribute('aria-current', id === platform)
@@ -217,7 +218,7 @@ document.querySelector('.nav').addEventListener('click', (event) => {
   if (state.platform !== link.hash.slice(1)) switchPlatform()
 })
 window.addEventListener('hashchange', () => {
-  if (state.platform !== (location.hash === '#bangumi' ? 'bangumi' : 'steam')) switchPlatform()
+  if (state.platform !== selectedPlatform()) switchPlatform()
 })
 switchPlatform()
 async function collect(signal) {
@@ -286,7 +287,7 @@ $('lookup').onsubmit = (e) => {
   if (job || Date.now() < state.retryAt) return
   const q = $('q').value.trim(),
     platform = state.platform
-  if (config.public && platform === 'steam') return
+  if ((config.public || pages) && platform === 'steam') return
   if (!q) return status('请先输入账号或主页链接。')
   run((signal) => search(platform, q, signal))
 }
@@ -338,6 +339,8 @@ $('dashboard').addEventListener('click', (event) => {
   if (id === 'reset') switchPlatform(true)
   if (id === 'extend') run(extend)
   if (id === 'export') openPreview()
+  if (id === 'transfer' && config.local && state.platform === 'steam' && !state.demo)
+    saveSteamFile(state.data, false)
   if (id === 'prev' || id === 'next') {
     state.page += id === 'prev' ? -1 : 1
     list(state)
@@ -425,9 +428,16 @@ $('save').onclick = async () => {
   }
 }
 function accessView() {
-  const active = config.public && document.body.dataset.platform === 'steam'
-  $('lookup').hidden = active || !config.version
+  const steam = document.body.dataset.platform === 'steam'
+  $('importArea').hidden = !(pages && steam)
+  const active = config.public && steam
+  $('lookup').hidden = active || (pages && steam) || !config.version
   $('steamAccess').hidden = !active
+  if (pages) {
+    $('hint').textContent = steam
+      ? '仅在本机解析 · 不上传文件 · 支持拖放，最大 20 MiB'
+      : '浏览器直连 Bangumi 官方 API · 仅统计公开动画收藏'
+  }
   if (!active) return
   $('hint').textContent = '你的游戏详情需要设为公开，Steam 密码仅在官方页面输入。'
   $('steamInfo').textContent = !config.steam
@@ -445,17 +455,6 @@ function clearAccount() {
 }
 for (const button of document.querySelectorAll('.policyLink'))
   button.onclick = () => $('policy').showModal()
-async function authRequest(action) {
-  const response = await fetch('/api/auth/' + action, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-    signal: AbortSignal.timeout(15000),
-  })
-  const data = await response.json()
-  if (!response.ok || !data.ok) throw Error(data.error || '暂时无法验证身份。')
-  return data
-}
 $('identityAction').onclick = async () => {
   if (job || !config.public || !config.steam) return
   if (config.logged_in) return run((signal) => search('steam', '', signal))
@@ -491,11 +490,7 @@ $('logout').onclick = async () => {
 window.addEventListener('pageshow', (event) => {
   if (event.persisted && config.public) location.reload()
 })
-const ready = fetch('/api/health', { signal: AbortSignal.timeout(5000) })
-  .then((r) => {
-    if (!r.ok) throw Error()
-    return r.json()
-  })
+const ready = health()
   .then((info) => {
     config = info
     accessView()
@@ -505,10 +500,21 @@ const ready = fetch('/api/health', { signal: AbortSignal.timeout(5000) })
       `${info.local ? '本地模式' : '网页模式'} · ${info.mirror ? 'Bangumi 镜像' : '官方 API'}`
     $('config').textContent = info.steam
       ? '已配置 Steam API Key。'
-      : 'Steam 尚未配置。请在 .env 中填写 STEAM_API_KEY，保存后重新启动。'
+      : 'Steam 尚未配置。请按本地版使用说明配置密钥并重启。'
     $('privacy').textContent =
       `头像与封面由平台图片服务器加载。查询账号将发送至对应平台${info.mirror ? '，Bangumi 使用 api.bangumi.lol 镜像' : ''}。浏览器仅持久保存主题偏好。${info.autosave ? 'Steam 查询会在本机自动保存摘要。' : '报告仅在你选择下载或保存时写入文件。'}`
-    if (info.public) {
+    if (pages) {
+      $('mode').textContent = '静态版 · GitHub Pages'
+      $('steamGuide').textContent =
+        '点击“选择 JSON”或拖入文件。支持 TasteScope 本地版导出的游戏库，或 Steam GetOwnedGames 的 JSON 响应。静态版不会请求 Steam 密钥。'
+      $('config').textContent =
+        '只有独立的近期记录才能统计近两周时长。想分析类型，请先在本地版完成类型分析再导出。'
+      $('privacy').textContent =
+        'Steam 文件在浏览器本地解析，不上传。Bangumi 查询由浏览器直接请求 api.bgm.tv，不发送登录 Cookie。'
+      $('processing').textContent = $('privacy').textContent
+      $('retention').textContent =
+        '浏览器仅保留主题偏好。刷新后清除本页数据。托管平台会收到网页访问请求，Bangumi 和图片服务器会收到相应的查询和图片请求。'
+    } else if (info.public) {
       $('steamGuide').textContent =
         '先在 Steam 官方页面登录，返回后点击“生成我的报告”。仅能读取本人的公开游戏详情。'
       $('config').textContent = info.steam
@@ -543,3 +549,52 @@ const ready = fetch('/api/health', { signal: AbortSignal.timeout(5000) })
     $('mode').textContent = '配置未加载，请刷新页面'
     if (!job) status('无法读取服务配置，请刷新页面。')
   })
+
+function saveSteamFile(data, demo) {
+  try {
+    const json = snapshotJSON(data, { demo })
+    const filename = demo ? 'TasteScope-sample' : 'TasteScope-library'
+    download(
+      new Blob([json], { type: 'application/json;charset=utf-8' }),
+      { platform: 'steam', report: { name: filename } },
+      'json',
+    )
+    if (!demo) status('已导出游戏库和可用的近期记录。文件不含账号、头像或密钥。')
+  } catch (e) {
+    status(e.message)
+  }
+}
+function importSteam(files) {
+  if (!pages || state.platform !== 'steam' || job) return
+  run(async (signal) => {
+    job.retry = null
+    job.search = true
+    status('正在本机解析 JSON…')
+    const data = await readSteamFile(files, signal)
+    signal.throwIfAborted()
+    setData('steam', data, data.demo)
+    return '已在本机读取文件，未上传任何内容。'
+  })
+}
+if (pages) {
+  $('howFile').onclick = () => $('importGuide').showModal()
+  $('exampleJson').onclick = () => saveSteamFile(sample('steam'), true)
+  $('chooseFile').onclick = () => $('steamFile').click()
+  $('steamFile').onchange = (event) => {
+    const files = Array.from(event.target.files)
+    event.target.value = ''
+    if (files.length) importSteam(files)
+  }
+  const drop = $('dropZone')
+  for (const type of ['dragover', 'drop'])
+    window.addEventListener(type, (e) => {
+      if (!e.dataTransfer.types.includes('Files')) return
+      e.preventDefault()
+      const active = drop.contains(e.target) && !job && state.platform === 'steam'
+      drop.classList.toggle('over', active && type === 'dragover')
+      if (type === 'drop' && active) importSteam(Array.from(e.dataTransfer.files))
+    })
+  drop.ondragleave = (e) => {
+    if (!drop.contains(e.relatedTarget)) drop.classList.remove('over')
+  }
+}

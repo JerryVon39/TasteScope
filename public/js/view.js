@@ -2,6 +2,7 @@ import { esc } from './report.js'
 
 import { states } from './stats.js'
 const paths = {
+  upload: 'M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5',
   pad: 'M8 6h8c3 0 4 3 5 7l1 5a2.5 2.5 0 0 1-4 2l-4-4h-4l-4 4a2.5 2.5 0 0 1-4-2l1-5q1-7 5-7ZM6 11h4m-2-2v4m7-1h.2m2-2h.2',
   tv: 'M4 7h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V9q0-2 2-2Zm4 5v3m8-3v3M7 2l5 5 5-5',
   help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM9 9a3 3 0 1 1 4 3q-1 .5-1 2m0 3h.1',
@@ -81,11 +82,12 @@ export function render(s) {
       data.items.some((x) => !x.full && !x.unavailable && (!s.scope || x.type === s.scope))
   root.innerHTML = `<div class="profile"><div class="identity">
  <span class="avatar">${esc(Array.from(data.name)[0] || '?')}${picture(data.avatar, 'face')}</span><div><h2>${esc(data.name)} <span class="badge">${demo ? '示例报告' : data.complete ? '调查报告' : '部分数据'}</span></h2>
- <p class="detail">${esc(s.caption)}${!demo ? ' · ' + `<a class="profileLink" href="${profileUrl}" target="_blank" rel="noreferrer">${esc(data.username || data.id)} ↗</a>` : ''}</p></div></div>
+ <p class="detail">${esc(s.caption)}${!demo && data.id ? ' · ' + `<a class="profileLink" href="${profileUrl}" target="_blank" rel="noreferrer">${esc(data.username || data.id)} ↗</a>` : ''}</p></div></div>
  <div class="tools">
  ${!demo ? '<button id="reset">查看示例</button>' : ''}
  ${!steam ? `<select id="analysis" aria-label="分析范围">${options(states, s.scope)}</select>` : ''}
  ${!demo && canExtend ? `<button class="border" id="extend">${steam ? '分析游戏类型' : '补全更多标签'}</button>` : ''}
+ <button class="border" id="transfer" hidden>导出 JSON</button>
  <button class="primary" id="export"><span data-icon="download"></span>导出报告</button></div></div>
  ${(data.warnings || []).map((x) => `<p class="note">${esc(x)}</p>`).join('')}
  ${data.sign ? `<details class="signature"><summary>个人签名</summary>${esc(data.sign)}</details>` : ''}

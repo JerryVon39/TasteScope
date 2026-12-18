@@ -1,3 +1,5 @@
+import { reportStyles } from './runtime.js'
+
 export const esc = (value) =>
   String(value).replace(
     /[&<>"']/g,
@@ -38,11 +40,7 @@ function barWidths(rows) {
 
 let css
 export async function offline({ platform, report: r }) {
-  if (!css) {
-    const resp = await fetch('/css/report.css')
-    if (!resp.ok) throw Error('报告样式加载失败，请重试。')
-    css = await resp.text()
-  }
+  if (!css) css = await reportStyles()
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(r.name)} · TasteScope · 大调查</title><style>${css}</style></head>
  <body class="${platform}"><main><header><strong>TasteScope · 大调查 / ${platform}</strong><h1>${esc(r.name)}</h1><p>${esc(r.caption)}</p></header>
  ${r.sections.map((s) => `<section><h2>${esc(s.title)}</h2><p>${esc(s.note)}</p>${s.rows.map(([label, value, detail], i) => `<div><b>${esc(label)}</b><span>${esc(value)}</span><small>${esc(detail)}</small>${s.bars ? `<i style="width:${s.bars[i]}%"></i>` : ''}</div>`).join('')}</section>`).join('')}

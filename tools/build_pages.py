@@ -1,0 +1,158 @@
+"""生成只含公开静态资源的 GitHub Pages 目录，支持本机子路径预览。"""
+
+import argparse
+import json
+import tempfile
+import webbrowser
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+DEST = ROOT / "dist" / "pages"
+PREFIX = "/TasteScope/"
+ASSETS = (
+    "index.html",
+    "css/base.css",
+    "js/main.js",
+    "js/demo.js",
+    "js/stats.js",
+    "js/report.js",
+    "js/view.js",
+    "js/steam-file.js",
+    "js/runtime.js",
+)
+POLICY = (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: https://lain.bgm.tv; connect-src 'self' https://api.bgm.tv; "
+    "frame-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'"
+)
+
+
+def site_files():
+    files = {}
+    for name in ASSETS:
+        path = ROOT / "pages" / "runtime.js" if name == "js/runtime.js" else ROOT / "public" / name
+        if not path.resolve().is_relative_to(ROOT) or path.is_symlink():
+            raise ValueError(f"Unexpected asset path {name}")
+        source = path.read_text(encoding="utf-8")
+        if name == "js/runtime.js":
+            css = (ROOT / "public/css/report.css").read_text(encoding="utf8")
+            source += "\nexport function reportStyles(){return " + json.dumps(css) + "}\n"
+        if name == "index.html":
+            head = '<meta charset="utf-8" />'
+            if source.count(head) != 1:
+                raise ValueError("Missing HTML head")
+            source = source.replace(
+                head,
+                head
+                + f'\n<meta name="referrer" content="no-referrer">\n<meta http-equiv="Content-Security-Policy" content="{POLICY}">',
+            )
+        if any(
+            term in source
+            for term in (
+                "/api/health",
+                "/api/v3",
+                "/api/auth",
+                "STEAM_API_KEY",
+                "REDIS_URL",
+                "DATIAOCHA_SECRET_KEY",
+            )
+        ):
+            raise ValueError(f"Server dependency in {name}")
+        files[name] = source.encode("utf8")
+    files[".nojekyll"] = b""
+    return files
+
+
+def build(dest):
+    files = site_files()
+    dest.mkdir(exist_ok=True, parents=True)
+    for path in dest.rglob("*"):
+        if (
+            path.is_symlink()
+            or not path.resolve().is_relative_to(dest.resolve())
+            or (path.is_file() and path.relative_to(dest).as_posix() not in files)
+        ):
+            raise ValueError(f"Unexpected file in Pages output: {path.name}")
+    for name, contents in files.items():
+        path = dest / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(contents)
+    return files
+
+
+def package(files):
+    directory = ROOT / ".local" / "release"
+    directory.mkdir(exist_ok=True, parents=True)
+    path = directory / "TasteScope-pages.zip"
+    with tempfile.TemporaryDirectory(dir=directory) as scratch:
+        staged = Path(scratch) / path.name
+        with zipfile.ZipFile(staged, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, data in files.items():
+                archive.writestr(name, data)
+        with zipfile.ZipFile(staged) as archive:
+            if archive.testzip() or set(archive.namelist()) != set(files):
+                raise ValueError("Invalid ZIP")
+        staged.replace(path)
+    return path
+
+
+def preview_server(files, port=0):
+    # 仅从构建时内存清单返回数据，目录外的任何文件都不会被访问。
+    class Preview(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            if path in {"/", PREFIX.rstrip("/")}:
+                self.send_response(302)
+                self.send_header("Location", PREFIX)
+                self.end_headers()
+                return
+            name = path[len(PREFIX) :] or "index.html"
+            if not path.startswith(PREFIX) or name not in files:
+                self.send_error(404)
+                return
+            data = files[name]
+            types = {".css": "text/css", ".js": "text/javascript", ".html": "text/html"}
+            self.send_response(200)
+            self.send_header(
+                "Content-Type", types.get(Path(name).suffix, "text/plain") + "; charset=utf-8"
+            )
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Preview)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--zip", action="store_true")
+    parser.add_argument("--preview", action="store_true")
+    parser.add_argument("--open", action="store_true")
+    parser.add_argument("--port", type=int, default=3457)
+    args = parser.parse_args()
+    files = build(DEST)
+    print(f"Pages: {len(files)} files in {DEST}")
+    if args.zip:
+        print(package(files))
+    if args.preview or args.open:
+        with preview_server(files, args.port) as server:
+            url = f"http://127.0.0.1:{server.server_port}{PREFIX}"
+            print(url, flush=True)
+            if args.open:
+                webbrowser.open(url)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+
+
+if __name__ == "__main__":
+    main()

@@ -21,6 +21,8 @@ PUBLIC = {
     "public/js/report.js",
     "public/js/stats.js",
     "public/js/view.js",
+    "public/js/runtime.js",
+    "public/js/steam-file.js",
 }
 RUNTIME = {"app.py", "pyproject.toml", "requirements.txt", "vercel.json"}
 SENSITIVE = re.compile(
@@ -56,9 +58,11 @@ def check(bundle=False):
     actual = {p.relative_to(ROOT).as_posix() for p in (ROOT / "public").rglob("*") if p.is_file()}
     if actual != PUBLIC or not (PUBLIC | RUNTIME) <= files:
         raise SystemExit("Unexpected public files or missing application files")
-    allowed_roots = {"datiaocha", "public", "docs", "scripts", "tests", "tools"}
+    allowed_roots = {"datiaocha", "public", "docs", "scripts", "tests", "tools", "pages"}
     allowed_files = RUNTIME | {
         ".github/workflows/ci.yml",
+        ".github/workflows/pages.yml",
+        "start-pages.bat",
         ".gitattributes",
         ".gitignore",
         ".env.example",

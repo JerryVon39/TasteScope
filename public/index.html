@@ -6,8 +6,8 @@
     <meta name="color-scheme" content="light dark" />
     <title>TasteScope · 大调查</title>
     <meta name="description" content="探索 Steam 游戏时长和 Bangumi 动画偏好，生成可下载的个人报告。" />
-    <link rel="stylesheet" href="/css/base.css" />
-    <script type="module" src="/js/main.js"></script>
+    <link rel="stylesheet" href="./css/base.css" />
+    <script type="module" src="./js/main.js"></script>
   </head>
   <body data-platform="steam">
     <header class="nav">
@@ -45,6 +45,14 @@
               </button>
               <button id="logout" hidden>退出登录</button
               ><button class="policyLink" type="button">隐私与条款</button>
+            </div>
+          </div>
+          <div id="importArea" hidden>
+            <div id="dropZone">
+              <input type="file" id="steamFile" accept=".json,application/json" hidden />
+              <button id="chooseFile" class="primary"><span data-icon="upload"></span>选择 JSON</button>
+              <span>或将文件拖到这里</span>
+              <button id="howFile" class="policyLink">如何获取？</button>
             </div>
           </div>
           <form id="lookup" hidden>
@@ -177,13 +185,32 @@
         >
       </p>
     </dialog>
+    <dialog id="importGuide" aria-labelledby="importTitle">
+      <button class="close" aria-label="关闭" data-icon="close"></button>
+      <h2 id="importTitle">获取 Steam 游戏库 JSON</h2>
+      <ol>
+        <li>
+          <a href="https://github.com/JerryVon39/TasteScope" rel="noreferrer" target="_blank"
+            >下载 TasteScope 本地版 ↗</a
+          >，按 README 的说明配置 Steam API Key 并启动。
+        </li>
+        <li>查询自己的 Steam 账号。需要类型统计时，先点“分析游戏类型”。</li>
+        <li>点“导出 JSON”，回到本页选择下载的文件。</li>
+      </ol>
+      <p>
+        也可使用 Steam Web API 的 GetOwnedGames 原始 JSON。请勿选择 .env、登录凭证或 HTML
+        报告。导出文件不含账号标识，但游戏清单仍可能体现个人偏好。
+      </p>
+      <button class="primary" id="exampleJson"><span data-icon="download"></span>下载示例 JSON</button>
+    </dialog>
     <dialog id="guide">
       <button class="close" aria-label="关闭" data-icon="close"></button>
       <h2>使用说明</h2>
       <h3>Steam</h3>
       <p id="steamGuide">
         输入 17 位 SteamID64、自定义名称或 Steam
-        个人主页链接。游戏库和时长需要公开游戏详情。基础统计完成后，可按需分析游戏类型。
+        个人主页链接。游戏库和时长需要公开游戏详情。可先分析游戏类型，再点“导出
+        JSON”下载不含账号标识的游戏库文件，供静态版导入。
       </p>
       <p id="config"></p>
       <h3>Bangumi</h3>

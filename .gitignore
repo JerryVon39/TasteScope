@@ -36,3 +36,5 @@ Thumbs.db
 /archive/
 /.local/
 /pytest-of-*/
+
+/dist/

@@ -22,5 +22,6 @@ jobs:
       - run: python -m ruff check . && python -m ruff format --check .
       - run: python tools/check_release.py
       - run: python -m pytest -W error
-      - run: node --test tests/stats.test.mjs
+      - run: node --test tests/stats.test.mjs tests/pages.test.mjs
+      - run: python tools/build_pages.py
       - run: python -m datiaocha --check

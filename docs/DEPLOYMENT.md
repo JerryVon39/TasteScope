@@ -1,5 +1,7 @@
 # TasteScope · 大调查 3.0 · GitHub 与 Vercel 部署手册
 
+如果希望使用纯静态网站，请先阅读 [GitHub Pages 部署说明](PAGES.md)。以下内容仅适用于保留的 Flask 公网运行方式。
+
 本手册适用于 [TasteScope](https://github.com/JerryVon39/TasteScope) 及其自托管副本。部署前先在本地完成验收。
 
 ![公网版 Steam 登录前的示例页面](report-previews/online-v3.png)

@@ -2,13 +2,23 @@
 
 **Discover your taste through data.** 从数据中发现你的游戏与动画偏好。
 
-[下载源码](https://github.com/JerryVon39/TasteScope/archive/refs/heads/main.zip) · [使用说明](#本地使用) · [问题反馈](https://github.com/JerryVon39/TasteScope/issues) · [部署手册](docs/DEPLOYMENT.md)
+[在线使用 TasteScope](https://jerryvon39.github.io/TasteScope/) · [下载源码](https://github.com/JerryVon39/TasteScope/archive/refs/heads/main.zip) · [使用说明](#本地使用) · [问题反馈](https://github.com/JerryVon39/TasteScope/issues) · [部署手册](docs/DEPLOYMENT.md)
 
 TasteScope 将 Steam 游戏库和 Bangumi 动画收藏整理成可交互的个人报告。你可以比较游戏时长、发现自己评分高于平台的作品，或导出匿名的 HTML、PNG 和 PDF。Windows 可一键启动，也支持 Python 3.11+。前端无需构建。
 
 ![Steam 示例报告](docs/report-previews/steam-v3.png)
 
-[公网版登录预览](docs/report-previews/online-v3.png) · [Bangumi 深色示例](docs/report-previews/bangumi-v3.png) · [手机布局](docs/report-previews/mobile-v3.png) · [开发与测试](docs/CONTRACTS.md) · [GitHub 与 Vercel 部署](docs/DEPLOYMENT.md)
+[GitHub Pages 静态版](docs/PAGES.md) · [Bangumi 深色示例](docs/report-previews/bangumi-v3.png) · [手机布局](docs/report-previews/mobile-v3.png) · [开发与测试](docs/CONTRACTS.md) · [GitHub 与 Vercel 部署](docs/DEPLOYMENT.md)
+
+## 选择运行方式
+
+| 入口 | Bangumi | Steam | 适合场景 |
+| --- | --- | --- | --- |
+| [在线静态版](https://jerryvon39.github.io/TasteScope/) | [直接查询](https://jerryvon39.github.io/TasteScope/#bangumi) | [导入 JSON](https://jerryvon39.github.io/TasteScope/#steam) | 免安装，报告在浏览器生成 |
+| `start-pages.bat` | 浏览器直连 | 导入 JSON | 预览 GitHub Pages 静态站，无需 Flask 或 Redis |
+| `start.bat` | Python 查询 | 在线查询、类型分析、导出 JSON | 本地完整分析和分平台保存 |
+
+静态版默认打开 Bangumi。选择 Steam 后，可点击“如何获取？”下载虚构示例，或导入本地版的游戏库。参见 [构建、导入与发布说明](docs/PAGES.md)。
 
 ## 本地使用
 
@@ -32,7 +42,7 @@ python -m datiaocha --open
 
 ### Steam
 
-支持 SteamID64、自定义名称和 Steam 个人主页链接。账户资料公开时，游戏详情仍有可能不可见。游戏时长以接口返回的分钟数为准，游戏启动率以时长可见的游戏为分母，按时长大于零的比例估算。缺失时长单列为“时长未知”，不计入未启动数量。全库时长作为占比的分母，条形长度相对本组最大值缩放。近两周统计覆盖返回的完整记录，排行榜只展示前十。
+本地完整版支持 SteamID64、自定义名称和 Steam 个人主页链接。查询完成后可点“导出 JSON”，将不含账号标识的游戏库带到静态版。账户资料公开时，游戏详情仍有可能不可见。游戏时长以接口返回的分钟数为准，游戏启动率以时长可见的游戏为分母，按时长大于零的比例估算。缺失时长单列为“时长未知”，不计入未启动数量。全库时长作为占比的分母，条形长度相对本组最大值缩放。近两周统计覆盖返回的完整记录，排行榜只展示前十。
 
 基础查询不会请求商店。点击“分析游戏类型”按时长前 30 款已玩游戏补充标签。类型可能重叠，同一款游戏可计入多个类别。结果标明覆盖数量。商店不可用时仍可导出基础统计。游戏类型申请凭证有效期 30 分钟，过期后重新查询。
 
@@ -64,8 +74,8 @@ python -m datiaocha --open
 | DATIAOCHA_OUTPUT_DIR | output | 本地保存目录 |
 | DATIAOCHA_AUTOSAVE | 0 | 设为 1 时浏览器在 Steam 主查询后自动保存含昵称的摘要 |
 
-## 公网版
+## 可选的 Flask 公网版
 
 根目录 `app.py` 是独立的 Vercel 入口。前端源码位于 `public/`。公网版使用 Steam 官方身份验证，登录后只允许为本人生成报告。Bangumi 的公开收藏可直接查询。报告仅在浏览器中生成，不提供文件上传或服务器保存。
 
-公网部署需要配置签名密钥、正式来源、数据处理地区、Bangumi 开发者标识及共享 Redis。未设置 Steam API Key 时关闭在线 Steam 登录。保留本地版不依赖 Redis 的启动方式。完整说明见 [部署手册](docs/DEPLOYMENT.md)。当前仓库提供源码及自托管配置，暂未提供公共在线站点。
+公网部署需要配置签名密钥、正式来源、数据处理地区、Bangumi 开发者标识及共享 Redis。未设置 Steam API Key 时关闭在线 Steam 登录。保留本地版不依赖 Redis 的启动方式。完整说明见 [部署手册](docs/DEPLOYMENT.md)。当前 [GitHub Pages 站点](https://jerryvon39.github.io/TasteScope/) 使用静态版，不需要这套服务端配置。

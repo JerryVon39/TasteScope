@@ -313,3 +313,42 @@ def test_rejects_untrusted_worker_origin():
     ]:
         with pytest.raises(ValueError):
             site_files(url)
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("fragment", "notice"),
+    [
+        ("?auth_error=cookie#steam-failed", "登录 Cookie"),
+        ("?auth_error=provider-403#steam-failed", "HTTP 403"),
+        ("?auth_error=signature#steam-failed", "未确认"),
+        ("?auth_error=untrusted#steam-failed", "Steam 验证失败"),
+        ("#steam-code=lost", "同一个标签页"),
+        ("#steam-cancel", "已取消登录"),
+    ],
+)
+def test_login_messages(browser, fragment, notice):
+    from tools.build_pages import site_files
+
+    files = site_files()
+    base = "https://jerryvon39.github.io/TasteScope/"
+    with browser.new_context() as context:
+        page = context.new_page()
+
+        def handle(route):
+            path = urlparse(route.request.url).path.removeprefix("/TasteScope/") or "index.html"
+            mime = (
+                "text/javascript"
+                if path.endswith(".js")
+                else "text/css"
+                if path.endswith(".css")
+                else "text/html"
+            )
+            route.fulfill(body=files[path], content_type=mime + "; charset=utf-8")
+
+        context.route(base + "**", handle)
+        page.goto(base + fragment)
+        expect(page.locator("#message")).to_contain_text(notice)
+        assert "untrusted" not in page.locator("#message").inner_text()
+        assert page.url == base + "#steam"
+        expect(page.locator("#logout")).to_be_hidden()

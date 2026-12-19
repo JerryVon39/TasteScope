@@ -40,7 +40,7 @@ function setup(t) {
   let verified = true
   async function upstream(url, options) {
     calls.push(url)
-    assert.equal(options.redirect, 'error')
+    assert.equal(options.redirect, 'manual')
     if (url === OP) {
       assert.equal(options.body.get('openid.mode'), 'check_authentication')
       return new Response(`ns:http://specs.openid.net/auth/2.0\nis_valid:${verified}\n`)
@@ -107,7 +107,14 @@ function setup(t) {
         u.searchParams.set('openid.' + k, v)
       const callback = await req(u.pathname + u.search, { headers: { Cookie: cookies } })
       const location = callback.headers.get('Location')
-      assert.ok(location.startsWith(site + '#'))
+      const dest = new URL(location)
+      assert.equal(dest.origin + dest.pathname, site)
+      if (dest.hash === '#steam-failed')
+        assert.match(
+          dest.search,
+          /^\?auth_error=(cookie|expired|rate|assertion|replayed|signature|service|provider-(?:network|[0-9]{3}))$/,
+        )
+      else assert.equal(dest.search, '')
       return new URL(location).hash
     }
   }

@@ -70,6 +70,8 @@ function steamLogin(origin, state) {
   })
   return OP + '?' + params
 }
+// 只返回预定义的错误分类，绝不将断言、Cookie 或上游响应转发给页面。
+class LoginError extends Error {}
 async function verify(url, login, fetcher) {
   const params = url.searchParams
   const field = (k) => params.get('openid.' + k) || ''
@@ -91,14 +93,23 @@ async function verify(url, login, fetcher) {
   )
   const body = new URLSearchParams([...params].filter(([k]) => k.startsWith('openid.')))
   body.set('openid.mode', 'check_authentication')
-  const res = await fetcher(OP, {
-    method: 'POST',
-    body,
-    redirect: 'error',
-    signal: AbortSignal.timeout(10000),
-  })
-  const valid = (await res.text()).split(/\r?\n/).filter((v) => v.startsWith('is_valid:'))
-  check(res.status === 200 && valid.length === 1 && valid[0] === 'is_valid:true')
+  // workerd 当前兼容日期不支持 redirect: error。只处理固定地址的直接响应。
+  let response, text
+  try {
+    response = await fetcher(OP, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+    })
+    text = await response.text()
+  } catch {
+    throw new LoginError('provider-network')
+  }
+  if (response.status !== 200) throw new LoginError('provider-' + response.status)
+  const valid = text.split(/\r?\n/).filter((v) => v.startsWith('is_valid:'))
+  if (valid.length !== 1 || valid[0] !== 'is_valid:true') throw new LoginError('signature')
   return { uid: id[1], nonce: await hash(nonce) }
 }
 const duration = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : null)
@@ -125,7 +136,7 @@ async function summary(uid, secret, fetcher) {
   async function call(method, opts) {
     const u = new URL('https://api.steampowered.com/' + method + '/')
     u.search = new URLSearchParams({ ...opts, key: secret })
-    const res = await fetcher(u.href, { redirect: 'error', signal: AbortSignal.timeout(12000) })
+    const res = await fetcher(u.href, { redirect: 'manual', signal: AbortSignal.timeout(12000) })
     if (res.status === 429) throw new Problem(429, 'Steam 正在限流，请稍后重试。', 60)
     check(res.ok, 502, 'Steam 暂时无法访问。')
     return (await res.json()).response
@@ -167,7 +178,7 @@ async function genres(appid, fetcher, ctx) {
   const cache = globalThis.caches?.default
   const cached = await cache?.match(url)
   if (cached) return cached.json()
-  const res = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(8000) })
+  const res = await fetcher(url, { redirect: 'manual', signal: AbortSignal.timeout(8000) })
   if (res.status === 429) throw new Problem(429, 'Steam 商店限流，请稍后再试。', 60)
   if (!res.ok) return []
   const tags = (await res.json())[appid]?.data?.genres
@@ -232,10 +243,13 @@ async function execute(req, env, guard, fetcher, ctx) {
       ?.split(/;\s*/)
       .find((v) => v.startsWith(cookie + '='))
       ?.slice(cookie.length + 1)
-    const login = await open(key, 'login', token)
+    if (!token) throw new LoginError('cookie')
+    const login = await open(key, 'login', token).catch(() => {
+      throw new LoginError('expired')
+    })
     if (url.searchParams.get('openid.mode') === 'cancel') return redirect(site + '#steam-cancel', '')
     const { uid, nonce } = await verify(url, login, fetcher)
-    check(await guard.issue(nonce))
+    if (!(await guard.issue(nonce))) throw new LoginError('replayed')
     const code = await seal(key, 'grant', { challenge: login.challenge, uid, nonce }, 90)
     return redirect(site + '#steam-code=' + code, '')
   }
@@ -288,8 +302,17 @@ export async function serve(req, env, guard, fetcher = fetch, ctx) {
     if (req.method === 'OPTIONS') res = new Response(null, { status: allowed ? 204 : 403 })
     else res = await execute(req, env, guard, fetcher, ctx)
   } catch (error) {
-    if (new URL(req.url).pathname === '/callback') res = redirect(env.SITE_URL + '#steam-failed', '')
-    else {
+    if (new URL(req.url).pathname === '/callback') {
+      const reason =
+        error instanceof LoginError
+          ? error.message
+          : error instanceof Problem
+            ? error.status === 429
+              ? 'rate'
+              : 'assertion'
+            : 'service'
+      res = redirect(env.SITE_URL + '?auth_error=' + reason + '#steam-failed', '')
+    } else {
       const issue =
         error instanceof Problem ? error : new Problem(502, '上游服务暂时不可用，请稍后重试。')
       res = Response.json({ ok: false, error: issue.message }, { status: issue.status })

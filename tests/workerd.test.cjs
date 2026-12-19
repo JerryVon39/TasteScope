@@ -1,0 +1,110 @@
+// Use the configured workerd compatibility date. Fake only the Steam network boundary.
+const { Miniflare, convertV4MiniflareOptions } = require('miniflare')
+const { randomBytes, createHash } = require('node:crypto')
+const { resolve } = require('node:path')
+const { readFileSync } = require('node:fs')
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const config = JSON.parse(readFileSync('worker/wrangler.jsonc', 'utf8'))
+const root = 'https://tastescope-steam.example.workers.dev'
+const site = config.vars.SITE_URL
+const uid = '76561198000000001'
+const op = 'https://steamcommunity.com/openid/login'
+
+test('workerd verifies OpenID and fetches the complete report without following redirects', async (t) => {
+  const verifier = randomBytes(32).toString('base64url')
+  const challenge = createHash('sha256').update(verifier).digest('base64url')
+  const calls = []
+  let redirect = false
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      workers: [
+        {
+          name: config.name,
+          compatibilityDate: config.compatibility_date,
+          compatibilityFlags: config.compatibility_flags || [],
+          modules: ['index', 'guard', 'service'].map((name) => ({
+            type: 'ESModule',
+            path: resolve('worker/' + name + '.mjs'),
+          })),
+          bindings: {
+            TOKEN_KEY: randomBytes(48).toString('hex'),
+            STEAM_API_KEY: 'mock-only',
+            SITE_URL: site,
+          },
+          durableObjects: { GUARD: { className: 'Guard', useSQLite: true } },
+          outboundService: async (req) => {
+            const url = new URL(req.url)
+            calls.push(url.hostname)
+            if (req.url === op) {
+              if (redirect) return Response.redirect('https://elsewhere.test/invalid', 302)
+              const form = new URLSearchParams(await req.text())
+              if (form.get('openid.mode') !== 'check_authentication')
+                return new Response('invalid', { status: 400 })
+              return new Response('ns:http://specs.openid.net/auth/2.0\nis_valid:true\n')
+            }
+            if (url.hostname === 'store.steampowered.com')
+              return Response.json({ 34: { data: { genres: [{ description: '冒险' }] } } })
+            if (url.hostname !== 'api.steampowered.com' || url.searchParams.get('key') !== 'mock-only')
+              return new Response('invalid', { status: 403 })
+            const response = url.pathname.includes('GetPlayer')
+              ? { players: [{ steamid: uid, personaname: 'Demo' }] }
+              : url.pathname.includes('OwnedGames')
+                ? { game_count: 1, games: [{ appid: 34, name: 'demo', playtime_forever: 60 }] }
+                : { total_count: 0 }
+            return Response.json({ response })
+          },
+        },
+      ],
+    }),
+  )
+  t.after(() => mf.dispose())
+  async function login() {
+    const res = await mf.dispatchFetch(root + '/start?challenge=' + challenge, { redirect: 'manual' })
+    assert.equal(res.status, 303)
+    const back = new URL(res.headers.get('location')).searchParams.get('openid.return_to')
+    const cookie = res.headers.get('set-cookie').split(';')[0]
+    const ident = 'https://steamcommunity.com/openid/id/' + uid
+    const fields = {
+      ns: 'http://specs.openid.net/auth/2.0',
+      mode: 'id_res',
+      op_endpoint: op,
+      claimed_id: ident,
+      identity: ident,
+      return_to: back,
+      response_nonce: new Date().toISOString().slice(0, 19) + 'Z' + randomBytes(10).toString('hex'),
+      assoc_handle: 'test',
+      signed: 'signed,op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle',
+      sig: 'test',
+    }
+    const u = new URL(back)
+    for (const [k, v] of Object.entries(fields)) u.searchParams.set('openid.' + k, v)
+    const r = await mf.dispatchFetch(u.href, { redirect: 'manual', headers: { Cookie: cookie } })
+    assert.equal(r.status, 303)
+    return new URL(r.headers.get('location'))
+  }
+  const req = (p, data, auth = {}) =>
+    mf.dispatchFetch(root + '/' + p, {
+      method: 'POST',
+      headers: { Origin: new URL(site).origin, 'Content-Type': 'application/json', ...auth },
+      body: JSON.stringify(data),
+    })
+  const { hash } = await login()
+  assert.match(hash, /^#steam-code=/)
+  const exchange = await req('exchange', { code: hash.split('=')[1], verifier })
+  assert.equal(exchange.status, 200)
+  const auth = { Authorization: 'Bearer ' + (await exchange.json()).token }
+  const report = await req('summary', {}, auth)
+  assert.equal(report.status, 200)
+  const { games, ticket } = await report.json()
+  assert.equal(games[0].minutes, 60)
+  const genres = await req('genres', { ticket, id: 34 }, auth)
+  assert.deepEqual((await genres.json()).genres, ['冒险'])
+  assert.equal((await req('logout', {}, auth)).status, 200)
+  assert.equal((await req('summary', {}, auth)).status, 401)
+  redirect = true
+  const failed = await login()
+  assert.equal(failed.hash, '#steam-failed')
+  assert.equal(failed.searchParams.get('auth_error'), 'provider-302')
+  assert.ok(!calls.includes('elsewhere.test'))
+})

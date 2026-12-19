@@ -26,3 +26,9 @@
 GitHub Actions 仅发布静态内容，不持有 Cloudflare 管理令牌。若需暂停登录，可清空 pages/config.json 的 worker 值并重新构建 Pages，服务端应单独停用或移除 Steam API Key。免费套餐额度由平台管理，超额可能导致暂时无法查询。
 
 [Steam 官方身份验证说明](https://partner.steamgames.com/doc/features/auth) · [Steam 数据条款](https://steamcommunity.com/dev/apiterms) · [Workers 限制](https://developers.cloudflare.com/workers/platform/limits/) · [Durable Objects 计费](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+
+## 登录回归与排查
+
+在临时依赖目录安装与 CI 一致的 Miniflare，设置 NODE_PATH 后执行 `node --test tests/workerd.test.cjs`。测试读取 wrangler.jsonc 的兼容日期，在 workerd 中执行真实 Worker 代码及 SQLite Durable Object，只有 Steam 网络响应由本机模拟。普通 Node 的 fetch 和 Cloudflare Workers 的选项支持可能不同。验证、查询和商店请求均以手动模式拒绝重定向。
+
+验证错误只返回预定义的原因代码。排查时只提供页面提示，不发送完整回调网址、Cookie、Steam 签名或授权码。重新登录必须从站点重新发起，不能重放上一次回调。

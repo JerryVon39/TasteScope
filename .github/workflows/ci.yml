@@ -23,5 +23,9 @@ jobs:
       - run: python tools/check_release.py
       - run: python -m pytest -W error
       - run: node --test tests/stats.test.mjs tests/pages.test.mjs tests/worker.test.mjs
+      - name: Verify Steam login on workerd
+        run: |
+          npm install --prefix "$RUNNER_TEMP/worker-tests" --no-audit --no-fund miniflare@5.20261216.0
+          NODE_PATH="$RUNNER_TEMP/worker-tests/node_modules" node --test tests/workerd.test.cjs
       - run: python tools/build_pages.py
       - run: python -m datiaocha --check

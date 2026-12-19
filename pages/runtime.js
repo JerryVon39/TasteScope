@@ -47,25 +47,57 @@ export async function health() {
   if (!enabled) return info
   const match = /^#steam-(code=(.*)|failed|cancel)$/.exec(location.hash)
   if (!match) return info
+  const reason = new URLSearchParams(location.search).get('auth_error')
   history.replaceState(null, '', location.pathname + '#steam')
+  let verifier
   try {
-    const verifier = sessionStorage.getItem(verifierKey)
+    verifier = sessionStorage.getItem(verifierKey)
     sessionStorage.removeItem(verifierKey)
-    if (!match[2] || !verifier || match[2].length > 4096) throw Error()
-    const result = await steamRequest(
-      'exchange',
-      { code: match[2], verifier },
-      AbortSignal.timeout(15000),
-    )
-    if (!result.token) throw Error()
-    session = result.token
-    info.logged_in = true
-    info.notice = 'Steam 登录成功，点击“生成我的报告”开始查询。'
   } catch {
+    info.notice = '浏览器禁止了标签页临时存储，请允许后重新登录。'
+    return info
+  }
+  if (match[1] === 'cancel') {
+    info.notice = '已取消登录。'
+  } else if (match[1] === 'failed') {
+    const messages = new Map([
+      ['cookie', '浏览器未带回登录 Cookie。请允许 Worker 的站点 Cookie 并在同一浏览器登录。'],
+      ['expired', '登录已过期，请从本站重新发起登录。'],
+      ['assertion', 'Steam 返回的信息与本次登录不一致。请关闭重复登录窗口，重新登录。'],
+      ['replayed', '这次登录已被使用，请重新发起登录。'],
+      ['signature', 'Steam 未确认本次登录，请重新发起登录。'],
+      ['provider-network', '验证服务暂时无法连接 Steam，请稍后重试。'],
+      ['rate', '登录请求过于频繁，请等一分钟再试。'],
+      ['service', '登录服务暂时不可用，请稍后重试。'],
+    ])
     info.notice =
-      match[1] === 'cancel'
-        ? '已取消登录。'
-        : 'Steam 验证失败或凭证已超时，请重新登录。也可以导入 JSON。'
+      messages.get(reason) ||
+      (/^provider-[0-9]{3}$/.test(reason || '')
+        ? 'Steam 验证接口返回 HTTP ' + reason.slice(-3) + '，请稍后重试。'
+        : 'Steam 验证失败，请从本站重新发起登录。')
+  } else if (!verifier) {
+    info.notice = '没有找到本次登录的临时凭证，请在发起登录的同一个标签页完成验证。'
+  } else if (!match[2] || match[2].length > 4096) {
+    info.notice = '登录回跳信息不完整，请重新登录。'
+  } else {
+    try {
+      const result = await steamRequest(
+        'exchange',
+        { code: match[2], verifier },
+        AbortSignal.timeout(15000),
+      )
+      if (!result.token) throw Error()
+      session = result.token
+      info.logged_in = true
+      info.notice = 'Steam 登录成功，点击“生成我的报告”开始查询。'
+    } catch (e) {
+      info.notice =
+        e.status === 401
+          ? '登录授权码已过期或已使用，请重新登录。'
+          : e.status === 429
+            ? '请求过于频繁，请等一分钟再登录。'
+            : '无法建立查询会话，请检查网络后重试。'
+    }
   }
   return info
 }

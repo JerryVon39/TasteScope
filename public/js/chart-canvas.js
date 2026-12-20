@@ -348,29 +348,41 @@ export async function loadCover(source, signal) {
 
 export async function prepareCharts(specifications, { covers = false, signal } = {}) {
   const images = new Map()
-  if (covers) {
-    const sources = new Set(
-      specifications.flatMap((spec) =>
-        (spec.tiles || spec.cards || []).map((entry) => entry.image).filter(Boolean),
-      ),
-    )
-    const wait = AbortSignal.timeout(8000)
-    const deadline = signal ? AbortSignal.any([signal, wait]) : wait
-    await Promise.all(
-      [...sources].map(async (source) => {
-        const image = await loadCover(source, deadline)
-        if (image) images.set(source, image)
-      }),
-    )
+  try {
+    if (covers) await loadChartImages(specifications, images, signal)
+    signal?.throwIfAborted()
+    return specifications.map((spec) => encodeChart(spec, images))
+  } finally {
+    for (const image of images.values()) image.close?.()
   }
-  signal?.throwIfAborted()
-  return specifications.map((spec) => {
-    const surface = drawChart(spec, images)
-    let image = surface.toDataURL()
-    if (image.length > 1_800_000) image = surface.toDataURL('image/jpeg', 0.84)
-    const rows = spec.rows.slice(0, 80)
-    const note =
-      spec.rows.length > rows.length ? spec.note + ` 明细显示前 ${rows.length} 条。` : spec.note
-    return { title: spec.title, note, rows, image, aspect: surface.width / surface.height }
-  })
+}
+
+async function loadChartImages(specifications, images, signal) {
+  const sources = new Set(
+    specifications.flatMap((spec) =>
+      (spec.tiles || spec.cards || []).map((entry) => entry.image).filter(Boolean),
+    ),
+  )
+  const wait = AbortSignal.timeout(8000)
+  const deadline = signal ? AbortSignal.any([signal, wait]) : wait
+  // Leave slots for other queries on the local server, which accepts eight concurrent POSTs.
+  const queue = sources.values()
+  async function loadNext() {
+    for (const source of queue) {
+      if (deadline.aborted) break
+      const image = await loadCover(source, deadline)
+      if (image) images.set(source, image)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, sources.size) }, loadNext))
+}
+
+function encodeChart(spec, images) {
+  const surface = drawChart(spec, images)
+  let image = surface.toDataURL()
+  if (image.length > 1_800_000) image = surface.toDataURL('image/jpeg', 0.84)
+  const rows = spec.rows.slice(0, 80)
+  const note =
+    spec.rows.length > rows.length ? spec.note + ` 明细显示前 ${rows.length} 条。` : spec.note
+  return { title: spec.title, note, rows, image, aspect: surface.width / surface.height }
 }

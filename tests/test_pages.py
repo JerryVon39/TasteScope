@@ -317,6 +317,36 @@ def test_import_offline_private(static_page):
 
 
 @pytest.mark.e2e
+def test_imported_steam_explicit_export_covers(static_page):
+    p, _ = static_page
+    p.click("#steam")
+    covers = []
+
+    def track_cover(route):
+        covers.append(route.request.url)
+        route.abort()
+
+    p.route("https://shared.fastly.steamstatic.com/**/80/header.jpg", track_cover)
+    raw = {"response": {"games": [{"appid": 80, "name": "A", "playtime_forever": 42}]}}
+    p.set_input_files(
+        "#steamFile",
+        {"name": "test.json", "mimeType": "application/json", "buffer": json.dumps(raw).encode()},
+    )
+    expect(p.locator("#message")).to_contain_text("未上传")
+    expect(p.locator("#steamChartCovers")).not_to_be_checked()
+    p.click("#export")
+    expect(p.locator("#download")).to_be_enabled()
+    assert not covers
+    p.check("#exportCovers")
+    expect(p.locator("#download")).to_be_enabled()
+    assert covers == [
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/80/header.jpg"
+    ]
+    p.keyboard.press("Escape")
+    expect(p.locator("#steamChartCovers")).not_to_be_checked()
+
+
+@pytest.mark.e2e
 def test_drop_and_example(static_page):
     p, calls = static_page
     p.set_viewport_size({"width": 360, "height": 800})

@@ -154,6 +154,13 @@ test('原始 Steam 库只能计算可见数据', () => {
   assert.equal(x.complete, false)
   assert.deepEqual(read({ response: { game_count: 0 } }).games, [])
 })
+test('仅游戏文件分别保留累计和近期的分类缺口，不把待分类误报成零小时', () => {
+  for (const field of ['incompleteClassification', 'incompleteRecentClassification']) {
+    const file = parseSteamJSON(snapshotJSON({ games: [], recent: [], [field]: true }))
+    const metrics = steamStats(file).metrics.slice(1, 3).map((row) => row[1])
+    assert.deepEqual(metrics, field === 'incompleteClassification' ? ['—', '0 小时'] : ['0 小时', '—'])
+  }
+})
 test('未知时长与零时长分开', () => {
   const result = read({ response: { games: [{ appid: 2 }, { appid: 3, playtime_forever: 0 }] } })
   assert.equal(result.games[0].minutes, null)
@@ -254,6 +261,18 @@ test('读取失败时保留限流等待时间', async (t) => {
   )
   await assert.rejects(request('bangumi/profile', { q: 'demo' }), { status: 429, wait: 125 })
 })
+test('上一页未满时最后一页只保留上限内的收藏，仍报告真实总数', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      total: 50001,
+      data: [50000, 50001].map((subject_id) => ({ subject_id, type: 2 })),
+    }),
+  )
+  const page = await request('bangumi/collections', { q: 'demo', offset: 49999 })
+  assert.equal(page.total, 50001)
+  assert.deepEqual(page.items.map((item) => item.id), ['50000'])
+})
+
 test('Bangumi 评分和分页数据必须符合预期范围', async (t) => {
   t.mock.method(globalThis, 'fetch', async () =>
     Response.json({ total: 1, data: [{ subject_id: 1, type: 2, rate: 11 }] }),

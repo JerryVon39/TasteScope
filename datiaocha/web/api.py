@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from flask import Blueprint, Response, current_app, request, session
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from ..clients.bangumi import BangumiClient, subject
+from ..clients.bangumi import COLLECTION_LIMIT, BangumiClient, subject
 from ..clients.steam import SteamClient
 from ..errors import AppError
 from ..services.steam_service import summary
@@ -130,7 +130,7 @@ def bangumi(action):
             data = subject(client.get("subjects/" + q))
         else:
             offset = body().get("offset", 0)
-            if type(offset) is not int or not 0 <= offset < 50000:
+            if type(offset) is not int or not 0 <= offset < COLLECTION_LIMIT:
                 raise AppError("分页位置超出范围")
             data = client.collections(q, offset)
     return {"ok": True, **data}

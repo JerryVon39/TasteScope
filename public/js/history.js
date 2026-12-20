@@ -117,7 +117,12 @@ function steamDetails(entry) {
   const recent = entry.recent
   const time = (rows, field) => {
     const known = rows?.filter((row) => row[field] !== null)
-    if (!known?.length) return rows?.length === 0 ? '0 小时' : '不可用'
+    if (!known?.length) {
+      const incomplete =
+        entry.scope === 'games' &&
+        (field === 'recent' ? entry.incompleteRecentClassification !== false : entry.unclassified !== 0)
+      return rows?.length === 0 && !incomplete ? '0 小时' : '不可用'
+    }
     return num(known.reduce((total, row) => total + row[field], 0) / 60) + ' 小时'
   }
   return `范围 · ${steamScopes[entry.scope]}。游戏库 ${games ? games.length + ' 款' : '不可用'}，累计 ${time(games, 'minutes')}，近两周 ${time(recent, 'recent')}。`

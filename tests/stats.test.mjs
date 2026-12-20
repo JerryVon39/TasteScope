@@ -163,6 +163,57 @@ test('Steam 近期分析区分双榜、排名变化和缺失记录，并排除�
   )
 })
 
+test('Steam 近期榜补用库内累计时间，近期独有记录按已知启动证据筛选', () => {
+  const data = {
+    games: [{ id: 1, title: 'A', minutes: 120 }],
+    recent: [
+      { id: 1, title: 'A', minutes: null, recent: 30 },
+      { id: 2, title: 'B', minutes: null, recent: 20 },
+      { id: 3, title: 'C', minutes: null, recent: 0 },
+      { id: 4, title: 'D', minutes: 60, recent: null },
+    ],
+  }
+  const stats = steamStats(data)
+  assert.equal(stats.sections.find((s) => s.title === '最近两周').rows[0].cells[2], '累计 2 小时')
+  assert.deepEqual(stats.applicationEntries.map((entry) => entry.type), [1, 1, 3, 1])
+  assert.equal(data.recent[0].minutes, null)
+  assert.equal(stats.scopedRecent[0].minutes, null)
+})
+
+test('Bangumi 单侧分数无变化时不显示相关性，保留有效的零相关', () => {
+  const getCorrelation = (scores, rates) => {
+    const items = scores.map((score, i) => ({
+      type: 2, score, rate: rates[i % rates.length], tags: [], title: String(i),
+    }))
+    return bangumiStats({ items, complete: true }).sections
+      .flatMap((s) => s.rows)
+      .find((r) => r.cells[0] === '评分走势相关性')
+  }
+  const scores = Array.from({ length: 12 }, (_, i) => 6 + (i % 2))
+  assert.equal(getCorrelation(Array(12).fill(7.3), [6, 7]), undefined)
+  assert.equal(getCorrelation(scores, [7]), undefined)
+  assert.equal(getCorrelation(scores, [6, 7, 7, 6]).cells[1], '0.00')
+  assert.equal(getCorrelation(scores, [6, 7]).cells[1], '1.00')
+})
+
+test('空的仅游戏快照不能把未知分类误报为可确认零增量', () => {
+  const row = { id: 1, title: 'A', minutes: 120, recent: 60 }
+  const stats = steamStats({ games: [row], recent: [row] }, 'games')
+  assert.equal(stats.metrics[1][1], '—')
+  assert.equal(stats.metrics[2][1], '—')
+  const empty = steamStats({ games: [], recent: [] }, 'games')
+  assert.equal(empty.metrics[1][1], '0 小时')
+  assert.equal(empty.metrics[2][1], '0 小时')
+  const compare = (fields, other = fields) => compareHistory(
+    historyRecord('steam', 'a', '2026-01-01', { scope: 'games', games: [], ...fields }),
+    historyRecord('steam', 'a', '2026-01-02', { scope: 'games', games: [], ...other }),
+  ).played.minutes
+  assert.equal(compare({ unclassified: 5 }), null)
+  assert.equal(compare({}, { unclassified: 0 }), null)
+  assert.equal(compare({ unclassified: 0 }), 0n)
+  assert.equal(compare({ unclassified: 0 }, { scope: 'all' }), null)
+})
+
 test('Steam 并列排名在解读、近期偏好和图表中一致', () => {
   const games = ['A', 'B'].map((title, id) => ({ id: id + 1, title, minutes: 300 }))
   const stats = steamStats({ games, recent: [{ ...games[1], recent: 12 }] })

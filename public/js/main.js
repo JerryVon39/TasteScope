@@ -6,7 +6,7 @@ import { openShare } from './share.js'
 import { analyzeBadges } from './achievements.js'
 import { steamStats, bangumiStats, states, steamScopes, steamStoreCandidates } from './stats.js'
 
-import { documentModel, download, renderPoster, offline, withCharts } from './report.js'
+import { documentModel, download, renderPoster, offline, reportCharts } from './report.js'
 
 import { icons, render, list } from './view.js'
 
@@ -135,6 +135,11 @@ function stop() {
   }
   job?.controller.abort()
   job = null
+}
+// Local actions must not replace an interrupted query or shorten its cooldown.
+function localNotice(message) {
+  $('status').hidden = false
+  $('message').textContent = message
 }
 async function run(action) {
   stop()
@@ -357,7 +362,8 @@ async function collect(signal) {
 async function autosave(signal) {
   job.saving = true
   status('正在保存本地摘要…')
-  const model = await withCharts(documentModel(state, 'summary', false), state, { signal })
+  const model = documentModel(state, 'summary', false)
+  model.report.charts = await reportCharts(state, { signal })
   const result = await api('local/save', model, signal)
   return '已自动保存到 ' + result.relative_path
 }
@@ -389,7 +395,7 @@ $('lookup').onsubmit = (e) => {
   const q = $('q').value.trim(),
     platform = state.platform
   if ((config.public || pages) && platform === 'steam') return
-  if (!q) return status('请先输入账号或主页链接。')
+  if (!q) return localNotice('请先输入账号或主页链接。')
   run((signal) => search(platform, q, signal))
 }
 async function extend(signal) {
@@ -521,6 +527,7 @@ $('dashboard').addEventListener('input', (e) => {
 })
 let saving = false
 let previewWork
+let previewCharts
 let posterRequest
 function exportControls() {
   for (const id of ['save', 'print', 'poster', 'download'])
@@ -536,14 +543,20 @@ async function refreshPreview() {
   $('saved').textContent = '正在生成预览…'
   frame.removeAttribute('srcdoc')
   try {
-    const model = await withCharts(
-      documentModel(state, $('scope').value, $('anonymous').checked),
-      state,
-      {
-        covers: $('exportCovers').checked,
-        signal: previewWork.signal,
-      },
-    )
+    const model = documentModel(state, $('scope').value, $('anonymous').checked)
+    const covers = $('exportCovers').checked
+    // Charts do not contain identity or list rows. Share only the chart work within this dialog.
+    if (!previewCharts || previewCharts.covers !== covers) {
+      previewCharts?.controller.abort()
+      const controller = new AbortController()
+      previewCharts = {
+        covers,
+        controller,
+        result: reportCharts(state, { covers, signal: controller.signal }),
+      }
+    }
+    model.report.charts = await previewCharts.result
+    if (rev !== revision) return
     const html = await offline(model)
     if (rev !== revision) return
     frame.onload = () => {
@@ -554,11 +567,16 @@ async function refreshPreview() {
     }
     frame.srcdoc = html
   } catch (e) {
-    if (rev === revision) $('saved').textContent = e.message
+    if (rev === revision) {
+      previewCharts = null
+      $('saved').textContent = e.message
+    }
   }
 }
 function openPreview() {
   $('exportCovers').checked = false
+  $('exportCovers').disabled = Boolean(state.lightCharts)
+  $('exportCoverLabel').textContent = state.lightCharts ? '轻量模式已停用封面' : '嵌入可用封面'
   $('scope').value = 'summary'
   $('scope').options[2].disabled = state.platform === 'steam' ? !state.data.games : !state.data.complete
   $('save').hidden = !config.local
@@ -568,6 +586,8 @@ function openPreview() {
 $('anonymous').onchange = $('scope').onchange = $('exportCovers').onchange = refreshPreview
 $('preview').onclose = () => {
   previewWork?.abort()
+  previewCharts?.controller.abort()
+  previewCharts = null
   revision++
   snapshot = null
   frame.onload = null
@@ -783,6 +803,7 @@ function saveSteamFile(data, demo) {
         games: stats.scopedGames,
         recent: stats.scopedRecent,
         incompleteClassification: !demo && state.steamScope === 'games' && stats.unclassified > 0,
+        incompleteRecentClassification: stats.incompleteRecentClassification,
       },
       { demo },
     )
@@ -792,9 +813,9 @@ function saveSteamFile(data, demo) {
       { platform: 'steam', report: { name: filename } },
       'json',
     )
-    if (!demo) status('已导出当前统计范围内的应用与近期记录。')
+    if (!demo) localNotice('已导出当前统计范围内的应用与近期记录。')
   } catch (e) {
-    status(e.message)
+    localNotice(e.message)
   }
 }
 function importSteam(files) {

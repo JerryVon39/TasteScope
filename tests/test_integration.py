@@ -97,6 +97,27 @@ def test_bangumi(client):
 
 
 @responses.activate
+@pytest.mark.parametrize(
+    "offset, size, total, status, count",
+    [
+        (49999, 2, 50001, 200, 1),
+        (49950, 50, 50000, 200, 50),
+        (0, 51, 51, 502, 0),
+    ],
+)
+def test_collection_limit_after_short_page(client, offset, size, total, status, count):
+    rows = [{"subject_id": offset + i + 1, "type": 2} for i in range(size)]
+    responses.add(
+        responses.GET, ROOT + "users/sample/collections", json={"total": total, "data": rows}
+    )
+    result = client.post(API + "collections", json={"q": "sample", "offset": offset})
+    assert result.status_code == status
+    if status == 200:
+        assert result.json["total"] == total and len(result.json["items"]) == count
+        assert result.json["items"][-1]["id"] == "50000"
+
+
+@responses.activate
 @pytest.mark.parametrize("code", [404, 429, 503])
 def test_bangumi_status(client, code):
     responses.add(responses.GET, ROOT + "users/sample/collections", status=code)

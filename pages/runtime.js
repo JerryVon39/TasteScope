@@ -46,7 +46,7 @@ async function steamRequest(action, body, signal) {
 }
 export async function health() {
   const info = {
-    version: '4.0.1',
+    version: '4.0.2',
     pages: true,
     local: false,
     bangumiRelay: enabled,
@@ -298,7 +298,7 @@ export async function request(path, payload, signal) {
       mode,
     )
     if (!Array.isArray(page.data) || page.data.length > 50) invalid()
-    return { total: int(page.total, 0), items: page.data.map(collection), route }
+    return { total: int(page.total, 0), items: page.data.slice(0, 50000 - offset).map(collection), route }
   }
   if (path === 'bangumi/subject' && /^[1-9]\d{0,9}$/.test(q)) {
     const { data, route } = await get(`subjects/${q}`, signal, mode)

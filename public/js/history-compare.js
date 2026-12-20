@@ -92,12 +92,17 @@ function compareSteam(before, after) {
   }
   gains.sort((a, b) => b.minutes - a.minutes)
   const eligible = common - missing - decreased
+  const confirmedEmpty =
+    !start.length &&
+    !end.length &&
+    sameScope &&
+    (before.scope !== 'games' || coverage.comparableGames)
   return {
     ...coverage,
     played: {
       common,
       eligible,
-      minutes: eligible || (!start.length && !end.length) ? total : null,
+      minutes: eligible || confirmedEmpty ? total : null,
       missing,
       decreased,
       gains,

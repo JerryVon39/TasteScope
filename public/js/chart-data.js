@@ -148,9 +148,9 @@ export function posterWall(state) {
   return { mode, total: ordered.length, pages, page, cards }
 }
 
-export function overviewCharts(state) {
+export function overviewCharts(state, covers) {
   if (state.platform === 'steam') {
-    const map = steamMapData(state)
+    const map = steamMapData(state, { ...state.steamChart, covers: covers ?? state.steamChart?.covers })
     if (!map.tiles.length) return []
     return [
       {

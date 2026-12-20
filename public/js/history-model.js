@@ -144,6 +144,10 @@ function normalizeSnapshot(input) {
     if (!games && !recent) return invalid()
     // 仅游戏模式不保存范围外的作品，只记下被隐藏的待分类数量。
     const unclassified = input.unclassified
+    const incompleteRecent = input.incompleteRecentClassification
+    if (incompleteRecent !== undefined &&
+      (input.scope !== 'games' || !recent || typeof incompleteRecent !== 'boolean'))
+      return invalid()
     if (
       unclassified !== undefined &&
       (input.scope !== 'games' ||
@@ -169,6 +173,7 @@ function normalizeSnapshot(input) {
       games,
       recent,
       ...(unclassified === undefined ? {} : { unclassified }),
+      ...(incompleteRecent === undefined ? {} : { incompleteRecentClassification: incompleteRecent }),
       ...(excluded === undefined ? {} : { excluded: [...excluded].sort((a, b) => a - b) }),
     }
   }
@@ -202,6 +207,10 @@ export function captureHistory(state, id = crypto.randomUUID(), date = new Date(
       recent: state.stats.scopedRecent,
       unclassified:
         state.steamScope === 'games' && state.stats.scopedGames ? state.stats.unclassified : undefined,
+      incompleteRecentClassification:
+        state.steamScope === 'games' && state.stats.scopedRecent
+          ? state.stats.incompleteRecentClassification
+          : undefined,
       excluded: state.steamScope === 'custom' ? [...(state.excludedApps || [])] : undefined,
     })
   }

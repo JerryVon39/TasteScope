@@ -57,6 +57,7 @@ export function snapshotJSON(data, { demo = false } = {}) {
     demo,
     exportedAt: new Date().toISOString(),
     ...(data.incompleteClassification === true ? { incompleteClassification: true } : {}),
+    ...(data.incompleteRecentClassification === true ? { incompleteRecentClassification: true } : {}),
     games: cleanGames(data.games),
     recent: cleanGames(data.recent),
   }
@@ -114,6 +115,7 @@ export function parseSteamJSON(content) {
     complete: warnings.length === 0,
     imported: true,
     incompleteClassification: !raw && doc.incompleteClassification === true,
+    incompleteRecentClassification: !raw && doc.incompleteRecentClassification === true,
     source: 'Steam JSON · 本地导入',
   }
 }

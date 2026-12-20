@@ -76,19 +76,16 @@ export function documentModel(state, range, anonymous) {
   const report = {
     name: anonymous ? '匿名报告' : data.name,
     caption: `${anonymous && platform === 'steam' ? 'Steam 游戏报告' : caption} · ${state.timestamp}`,
-    source: `TasteScope · 大调查 v4.0.1 · ${state.demo ? (data.asOf ? '公开示例快照 · ' + data.asOf : '导入示例') : data.source || 'Steam Web API'} · 仅供个人参考`,
+    source: `TasteScope · 大调查 v4.0.2 · ${state.demo ? (data.asOf ? '公开示例快照 · ' + data.asOf : '导入示例') : data.source || 'Steam Web API'} · 仅供个人参考`,
     sections,
   }
   return { platform, id: anonymous ? '' : data.id, report }
 }
 
-export async function withCharts(model, state, options) {
-  const specifications = [...overviewCharts(state), ...extraCharts(state)]
-  const charts = await prepareCharts(specifications, {
-    ...options,
-    covers: Boolean(options?.covers && !state.lightCharts),
-  })
-  return { ...model, report: { ...model.report, charts } }
+export function reportCharts(state, { covers = false, signal } = {}) {
+  const embed = covers && !state.lightCharts
+  const specifications = [...overviewCharts(state, embed), ...extraCharts(state)]
+  return prepareCharts(specifications, { covers: embed, signal })
 }
 
 function barWidths(rows) {

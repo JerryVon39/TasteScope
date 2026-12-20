@@ -10,6 +10,7 @@ from .http import build_session, retry_after
 from .validation import integer, invalid, mapping, score, text
 
 PAGE_SIZE = 50
+COLLECTION_LIMIT = 50_000
 COVER_LIMIT = 1024 * 1024
 COVER_KEY = re.compile(r"[a-f0-9]{2}/[a-f0-9]{2}/[1-9][0-9]{0,9}(?:_[A-Za-z0-9]{1,32})?\.jpg")
 
@@ -101,12 +102,13 @@ class BangumiClient:
         )
         if (
             not isinstance(result.get("data"), list)
+            or len(result["data"]) > PAGE_SIZE
             or type(result.get("total")) is not int
             or result["total"] < 0
         ):
             raise AppError("收藏列表不完整，请稍后再试。", 502)
         items = []
-        for row in result["data"]:
+        for row in result["data"][: COLLECTION_LIMIT - offset]:
             if not isinstance(row, dict) or row.get("type") not in (1, 2, 3, 4, 5):
                 raise AppError("收藏条目格式错误，请稍后再试。", 502)
             sub = mapping(row.get("subject"))

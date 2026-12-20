@@ -184,6 +184,12 @@ export function steamStats(data, scope = 'all', excluded = new Set()) {
   const recentVisible = recentScope.filter((g) => g.recent != null)
   const classified = { game: 0, software: 0, unknown: 0 }
   for (const app of library) classified[steamAppKind(app)]++
+  const hiddenLibrary =
+    !games.length && (data.incompleteClassification || (scope === 'games' && classified.unknown > 0))
+  const hiddenRecent =
+    !recentScope.length &&
+    (data.incompleteRecentClassification ||
+      (scope === 'games' && recent.some((app) => steamAppKind(app) === 'unknown')))
   const removed = library.length - games.length
   const recentRemoved = recent.length - recentScope.length
   const libraryNote = data.games
@@ -213,15 +219,19 @@ export function steamStats(data, scope = 'all', excluded = new Set()) {
     ),
     metric(
       '累计游玩',
-      data.games && (!games.length || visible.length) ? hours(total) : '—',
-      total ? `前 10 款占 ${share(10)}` : '暂无可统计时长',
+      data.games && !hiddenLibrary && (!games.length || visible.length) ? hours(total) : '—',
+      hiddenLibrary ? '仍有待分类应用' : total ? `前 10 款占 ${share(10)}` : '暂无可统计时长',
     ),
     metric(
       '近两周',
-      data.recent && (!recentScope.length || recentVisible.length)
+      data.recent && !hiddenRecent && (!recentScope.length || recentVisible.length)
         ? hours(sum(recentVisible, (g) => g.recent))
         : '—',
-      data.recent ? `${recentScope.length} 款应用有记录` : '近期记录不可用',
+      hiddenRecent
+        ? '仍有待分类的近期记录'
+        : data.recent
+          ? `${recentScope.length} 款应用有记录`
+          : '近期记录不可用',
     ),
     metric(
       '启动率',
@@ -260,7 +270,9 @@ export function steamStats(data, scope = 'all', excluded = new Set()) {
       '按近两周时长排序，展示前 10 款',
       recentVisible
         .slice(0, 10)
-        .map((g) => row(g.title, hours(g.recent), `累计 ${hours(g.minutes)}`, g.recent)),
+        .map((g) =>
+          row(g.title, hours(g.recent), `累计 ${hours(g.minutes ?? owned.get(g.id)?.minutes)}`, g.recent),
+        ),
     ),
     block(
       '类型偏好',
@@ -304,6 +316,7 @@ export function steamStats(data, scope = 'all', excluded = new Set()) {
     scopeNote,
     classificationNote,
     incompleteClassification: data.incompleteClassification === true,
+    incompleteRecentClassification: Boolean(hiddenRecent),
     // “仅已识别游戏”隐藏了未知项，评估分类覆盖时仍需计入。手动排除则尊重用户选择。
     unclassified:
       data.games == null
@@ -317,6 +330,8 @@ export function steamStats(data, scope = 'all', excluded = new Set()) {
     applicationEntries: library.map(entry).concat(
       recentOnly.map((app) => ({
         ...entry(app),
+        // Positive recent activity proves a launch. No recent activity cannot prove zero lifetime.
+        type: app.recent > 0 || app.minutes > 0 ? 1 : app.minutes === 0 ? 2 : 3,
         cells: [app.title, hours(app.recent), `${appLabels[steamAppKind(app)]} · 仅出现在近期记录`],
       })),
     ),
@@ -379,7 +394,12 @@ function bangumiInsights(items, rated, compared, scope, median) {
         `双方都有评分的 ${paired} 部，个人均分 ${personal.toFixed(2)}，平台均分 ${platform.toFixed(2)}，平均绝对分差 ${absolute.toFixed(2)}。`,
       ),
     )
-    if (paired >= 10) {
+    // A constant decimal score can have a non-zero residual after floating-point averaging.
+    if (
+      paired >= 10 &&
+      compared.some((item) => item.rate !== compared[0].rate) &&
+      compared.some((item) => item.score !== compared[0].score)
+    ) {
       const denominator = Math.sqrt(
         sum(compared, (item) => (item.rate - personal) ** 2) *
           sum(compared, (item) => (item.score - platform) ** 2),

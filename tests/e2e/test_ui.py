@@ -147,7 +147,10 @@ def test_unclassified_hidden_by_scope_prevents_false_delta(page, monkeypatch):
         page.check("#historyEnabled")
         page.click("#historySave")
         expect(page.locator("#historyStatus")).to_contain_text("已保存")
-        if index:
+        if not index:
+            expect(page.locator("#historyDetail")).to_contain_text("累计 不可用")
+            expect(page.locator("#historyDetail")).to_contain_text("近两周 不可用")
+        else:
             for mode in ("compare", "year"):
                 page.select_option("#historyView", mode)
                 expect(page.locator("#historyDetail")).to_contain_text("0 → 3")
@@ -346,6 +349,36 @@ def test_changed_total_does_not_mix(page, site):
     page.click("#retry")
     expect(page.locator("#retry")).to_be_visible()
     assert site[1] == [("changed", 0), ("changed", 50)] * 2
+
+
+def test_blank_input_does_not_discard_collection_resume(page, site):
+    search(page, "retry")
+    expect(page.locator("#retry")).to_be_visible()
+    page.fill("#q", "   ")
+    page.press("#q", "Enter")
+    expect(page.locator("#message")).to_contain_text("请先输入")
+    expect(page.locator("#retry")).to_be_visible()
+    page.click("#retry")
+    expect(page.locator(".badge")).to_have_text("调查报告")
+    assert site[1] == [("retry", 0), ("retry", 50), ("retry", 50)]
+
+
+def test_json_download_keeps_store_cooldown(page, monkeypatch):
+    from datiaocha.errors import AppError
+
+    def limited(*args):
+        raise AppError("商店限流", 429, retry_after=60)
+
+    monkeypatch.setattr(SteamClient, "get_store_metadata", limited)
+    search(page)
+    page.click("#extend")
+    expect(page.locator("#retry")).to_contain_text("等待")
+    with page.expect_download():
+        page.click("#transfer")
+    expect(page.locator("#retry")).to_be_visible()
+    expect(page.locator("#retry")).to_be_disabled()
+    expect(page.locator("#extend")).to_be_disabled()
+    expect(page.locator("#submit")).to_be_disabled()
 
 
 def test_cooldown_retained(page):
@@ -620,6 +653,65 @@ def test_recap_keyboard_quiz_touch_and_share_focus(page):
     expect(page.locator("#share-steam")).not_to_be_checked()
 
 
+def test_cover_fetches_shared_during_preview_changes(page, monkeypatch):
+    import base64
+    import threading
+
+    from datiaocha.clients.bangumi import BangumiClient
+
+    items = [
+        {
+            "id": str(i),
+            "title": f"动画{i}",
+            "type": 2,
+            "rate": 10,
+            "score": 7.3,
+            "tags": [],
+            "poster": f"https://lain.bgm.tv/pic/cover/l/ab/cd/{i}.jpg",
+        }
+        for i in range(1, 13)
+    ]
+    monkeypatch.setattr(BangumiClient, "collections", lambda *_: {"items": items, "total": 12})
+    release = threading.Event()
+    first = threading.Event()
+    keys = []
+    responses = []
+    marker = page.evaluate("""() => {
+        const ctx = document.createElement('canvas').getContext('2d')
+        ctx.fillStyle = '#11ee22'
+        ctx.fillRect(0, 0, 300, 150)
+        return ctx.canvas.toDataURL().split(',')[1]
+    }""")
+
+    def cover(self, key):
+        keys.append(key)
+        first.set()
+        release.wait(5)
+        return base64.b64decode(marker), "image/png"
+
+    monkeypatch.setattr(BangumiClient, "cover", cover)
+    page.on("response", lambda r: responses.append(r.status) if r.url.endswith("/cover") else None)
+    page.route("https://**/*", lambda route: route.abort())
+    search(page, "covers")
+    expect(page.locator(".badge")).to_have_text("调查报告")
+    frame = preview(page)
+    assert keys == []
+    try:
+        page.check("#exportCovers")
+        assert first.wait(2)
+        page.check("#anonymous")
+        page.select_option("#scope", "all")
+        expect(page.locator("#download")).to_be_disabled()
+    finally:
+        release.set()
+    expect(frame.locator("h1")).to_have_text("匿名报告")
+    expect(frame.locator("main")).to_contain_text("共 12 项")
+    page.select_option("#scope", "summary")
+    expect(page.locator("#download")).to_be_enabled()
+    assert len(keys) == len(set(keys)) == 12
+    assert responses == [200] * 12
+
+
 def test_interactive_charts_and_offline_document_match(page, tmp_path):
     page.route("https://**/*", lambda route: route.abort())
     page.check("#lightCharts")
@@ -628,6 +720,7 @@ def test_interactive_charts_and_offline_document_match(page, tmp_path):
     tile.focus()
     expect(tile).to_have_attribute("aria-pressed", "true")
     frame = preview(page)
+    expect(page.locator("#exportCovers")).to_be_disabled()
     expect(frame.locator(".chart-figure > p").first).to_contain_text("近两周")
     expect(frame.get_by_role("heading", name="称号与代表徽章")).to_be_visible()
     page.keyboard.press("Escape")

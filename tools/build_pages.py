@@ -21,12 +21,26 @@ ASSETS = (
     "js/stats.js",
     "js/report.js",
     "js/view.js",
+    "js/visualizations.js",
+    "js/chart-data.js",
+    "js/chart-canvas.js",
+    "js/achievements.js",
+    "js/preferences.js",
+    "js/taste-panels.js",
+    "js/recap-data.js",
+    "js/recap.js",
+    "js/share-card.js",
+    "js/share.js",
     "js/steam-file.js",
+    "js/history.js",
+    "js/history-model.js",
+    "js/history-compare.js",
     "js/runtime.js",
 )
 POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: https://lain.bgm.tv; connect-src 'self' https://api.bgm.tv; "
+    "img-src 'self' data: https://lain.bgm.tv https://lain.bangumi.lol https://avatars.steamstatic.com https://avatars.fastly.steamstatic.com https://avatars.akamai.steamstatic.com "
+    "https://shared.fastly.steamstatic.com https://shared.akamai.steamstatic.com https://shared.cloudflare.steamstatic.com https://cdn.akamai.steamstatic.com https://cdn.cloudflare.steamstatic.com; connect-src 'self' https://api.bgm.tv; "
     "frame-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'"
 )
 
@@ -164,7 +178,13 @@ def main():
     if args.zip:
         print(package(files))
     if args.preview or args.open:
-        with preview_server(files, args.port) as server:
+        try:
+            server = preview_server(files, args.port)
+        except OSError as exc:
+            parser.exit(
+                1, f"无法在 127.0.0.1:{args.port} 启动静态预览。请检查端口是否被占用。\n{exc}\n"
+            )
+        with server:
             url = f"http://127.0.0.1:{server.server_port}{PREFIX}"
             print(url, flush=True)
             if args.open:

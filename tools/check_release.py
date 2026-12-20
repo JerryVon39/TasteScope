@@ -21,8 +21,21 @@ PUBLIC = {
     "public/js/report.js",
     "public/js/stats.js",
     "public/js/view.js",
+    "public/js/visualizations.js",
+    "public/js/chart-data.js",
+    "public/js/chart-canvas.js",
+    "public/js/achievements.js",
+    "public/js/preferences.js",
+    "public/js/taste-panels.js",
+    "public/js/recap-data.js",
+    "public/js/recap.js",
+    "public/js/share-card.js",
+    "public/js/share.js",
     "public/js/runtime.js",
     "public/js/steam-file.js",
+    "public/js/history.js",
+    "public/js/history-model.js",
+    "public/js/history-compare.js",
 }
 RUNTIME = {"app.py", "pyproject.toml", "requirements.txt", "vercel.json"}
 SENSITIVE = re.compile(

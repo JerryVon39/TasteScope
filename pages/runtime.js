@@ -1,4 +1,4 @@
-// GitHub Pages 静态环境。Bangumi 直连，Steam 只使用构建时指定的 Worker。
+// GitHub Pages 静态环境。备用线路和 Steam 使用构建时指定的 Worker。
 export const pages = true
 const worker = '' // configured during Pages build
 const enabled =
@@ -37,9 +37,10 @@ async function steamRequest(action, body, signal) {
 }
 export async function health() {
   const info = {
-    version: '3.0.0',
+    version: '4.0.0',
     pages: true,
     local: false,
+    bangumiRelay: enabled,
     public: enabled,
     steam: enabled,
     logged_in: false,
@@ -152,6 +153,9 @@ function subject(data) {
     title: text(sub.name_cn) || text(sub.name, '条目信息不可用'),
     year: text(sub.date).slice(0, 4),
     score,
+    ...(Number.isSafeInteger(sub.collection_total) && sub.collection_total > 0
+      ? { collectionTotal: sub.collection_total }
+      : {}),
     tags: [...new Set(tags.map((t) => text(object(t).name).trim()).filter(Boolean))],
   }
 }
@@ -163,7 +167,9 @@ function collection(data) {
     type: int(row.type, 1, 5),
     rate: int(row.rate ?? 0, 0, 10),
     comment: text(row.comment),
+    ...(typeof row.updated_at === 'string' ? { collectionUpdatedAt: row.updated_at } : {}),
     cover: text(sub.images?.small, null),
+    poster: text(sub.images?.large ?? sub.images?.common, null),
     ...subject(sub),
   }
 }
@@ -172,55 +178,122 @@ function delaySeconds(v) {
   const n = /^\d+$/.test(v) ? Number(v) : Math.ceil((Date.parse(v) - Date.now()) / 1000)
   return Number.isFinite(n) ? Math.min(86400, Math.max(1, n)) : 60
 }
-async function get(path, signal) {
-  const res = await fetch(base + path, {
-    signal,
+let preferRelayUntil = 0
+
+async function connect(url, signal, timeout) {
+  const deadline = AbortSignal.timeout(timeout)
+  const res = await fetch(url, {
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
-    redirect: 'error',
+    redirect: 'manual',
     headers: { Accept: 'application/json' },
   })
+  // fetch 在收到响应头时即返回。将正文传输也纳入当前线路的超时与切换处理。
+  const data = res.ok ? await res.json() : null
+  signal?.throwIfAborted()
+  return { res, data }
+}
+
+async function get(path, signal, mode) {
+  signal?.throwIfAborted()
+  const relay = worker + '/bangumi/' + path
+  const automatic = mode !== 'direct' && mode !== 'relay'
+  if (mode === 'relay' && !enabled) throw Error('此站点未启用 Cloudflare 备用线路。')
+
+  let response
+  let route = 'direct'
+  let switched = false
+  if (enabled && (mode === 'relay' || (automatic && Date.now() < preferRelayUntil))) {
+    route = 'relay'
+  }
+
+  if (route === 'direct') {
+    try {
+      response = await connect(base + path, signal, enabled && automatic ? 4500 : 12000)
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (error instanceof SyntaxError) invalid()
+      const networkFailure =
+        error instanceof TypeError || ['TimeoutError', 'AbortError'].includes(error.name)
+      if (!enabled || !automatic || !networkFailure)
+        throw Error('无法连接 Bangumi 官方接口，请检查网络。')
+      route = 'relay'
+      switched = true
+    }
+    if (enabled && automatic && response?.res.status >= 500 && response.res.status < 600) {
+      void response.res.body?.cancel().catch(() => {})
+      route = 'relay'
+      switched = true
+    }
+  }
+  if (route === 'relay') {
+    signal?.throwIfAborted()
+    try {
+      response = await connect(relay, signal, 12000)
+    } catch {
+      signal?.throwIfAborted()
+      preferRelayUntil = 0
+      throw Error(
+        switched
+          ? 'Bangumi 直连和 Cloudflare 备用线路均无法连接。'
+          : '无法连接 Bangumi 的 Cloudflare 线路。',
+      )
+    }
+  }
+
+  const { res, data } = response
   if (!res.ok) {
+    if (route === 'relay' && res.status >= 500) preferRelayUntil = 0
     const error = Error(
       {
         404: '未找到用户或条目，请检查账号。',
         429: 'Bangumi 请求过于频繁，请稍后继续。',
-        403: 'Bangumi 拒绝了访问，请稍后再试或使用 Python 本地版。',
-      }[res.status] || `Bangumi 暂时无法访问（${res.status}）。`,
+        403: 'Bangumi 拒绝了访问，请稍后再试。',
+      }[res.status] ||
+        (res.type === 'opaqueredirect'
+          ? 'Bangumi 接口返回了跳转。'
+          : `Bangumi 暂时无法访问（${res.status}）。`),
     )
     error.status = res.status
     if (res.status === 429) error.wait = delaySeconds(res.headers.get('Retry-After'))
     throw error
   }
-  return object(await res.json())
+  const payload = object(data)
+  if (switched) preferRelayUntil = Date.now() + 60_000
+  return { data: payload, route }
 }
 export async function request(path, payload, signal) {
-  const { q, offset } = payload
+  const { q, offset, mode } = payload
   if (enabled && path === 'steam/summary') return steamRequest('summary', {}, signal)
   if (enabled && path === 'steam/genres')
     return steamRequest('genres', { ticket: payload.ticket, id: payload.id }, signal)
 
   if (path === 'bangumi/profile') {
-    const user = await get(`users/${username(q)}`, signal)
+    const { data: user, route } = await get(`users/${username(q)}`, signal, mode)
     const id = String(int(user.id))
     return {
       id,
       name: text(user.nickname, q),
       username: text(user.username, id),
       source: 'api.bgm.tv',
+      route,
       avatar: text(user.avatar?.medium, null),
       sign: text(user.sign),
     }
   }
   if (path === 'bangumi/collections') {
-    const page = await get(
+    const { data: page, route } = await get(
       `users/${username(q)}/collections?subject_type=2&limit=50&offset=${int(offset, 0, 49999)}`,
       signal,
+      mode,
     )
     if (!Array.isArray(page.data) || page.data.length > 50) invalid()
-    return { total: int(page.total, 0), items: page.data.map(collection) }
+    return { total: int(page.total, 0), items: page.data.map(collection), route }
   }
-  if (path === 'bangumi/subject' && /^[1-9]\d{0,9}$/.test(q))
-    return subject(await get(`subjects/${q}`, signal))
+  if (path === 'bangumi/subject' && /^[1-9]\d{0,9}$/.test(q)) {
+    const { data, route } = await get(`subjects/${q}`, signal, mode)
+    return { ...subject(data), route }
+  }
   throw Error('静态版不支持此操作。')
 }

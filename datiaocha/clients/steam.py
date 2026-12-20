@@ -24,7 +24,7 @@ GENRE_CACHE_TTL = 7 * 24 * 3600
 GENRE_CACHE_MAX = 2000
 GENRE_FAILURE_TTL = 20
 
-_GENRE_CACHE: dict[int, tuple[float, list[str]]] = {}
+_GENRE_CACHE: dict[int, tuple[float, list[str], str | None, str | None]] = {}
 _GENRE_CACHE_LOCK = threading.Lock()
 
 __all__ = [
@@ -42,25 +42,29 @@ def clear_genre_cache() -> None:
         _GENRE_CACHE.clear()
 
 
-def _genre_cache_get(appid: int) -> list[str] | None:
+def _genre_cache_get(appid: int) -> tuple[list[str], str | None, str | None] | None:
     """读取缓存；过期或不存在时返回 None。"""
     with _GENRE_CACHE_LOCK:
         item = _GENRE_CACHE.get(appid)
         if item is None:
             return None
-        cached_at, genres = item
-        if time.time() - cached_at >= (GENRE_CACHE_TTL if genres else GENRE_FAILURE_TTL):
+        cached_at, genres, app_type, cover = item
+        if time.time() - cached_at >= (
+            GENRE_CACHE_TTL if genres or app_type or cover else GENRE_FAILURE_TTL
+        ):
             _GENRE_CACHE.pop(appid, None)
             return None
-        return list(genres)
+        return list(genres), app_type, cover
 
 
-def _genre_cache_set(appid: int, genres: list[str]) -> None:
+def _genre_cache_set(
+    appid: int, genres: list[str], app_type: str | None = None, cover: str | None = None
+) -> None:
     """写入缓存；达到容量时逐出最早写入的条目。"""
     with _GENRE_CACHE_LOCK:
         if len(_GENRE_CACHE) >= GENRE_CACHE_MAX and appid not in _GENRE_CACHE:
             _GENRE_CACHE.pop(next(iter(_GENRE_CACHE)))
-        _GENRE_CACHE[appid] = (time.time(), list(genres))
+        _GENRE_CACHE[appid] = (time.time(), list(genres), app_type, cover)
 
 
 class SteamError(RuntimeError):
@@ -107,7 +111,9 @@ class SteamClient:
         self.timeout = timeout
         self.attempts = max(1, int(attempts))
         self.request_timeout = retry_timeout(timeout)
-        self.session = build_session(timeout=timeout, proxies=proxies)
+        self.session = build_session(timeout=timeout)
+        # requests 合并环境代理时会覆盖 Session.proxies，显式配置需按请求传入。
+        self.proxies = proxies
 
     def _attempts_hint(self) -> str:
         """重试次数提示；只尝试一次时返回空串，保持错误信息简洁。"""
@@ -130,6 +136,7 @@ class SteamClient:
                 "GET",
                 url,
                 params=params,
+                proxies=self.proxies.copy() if self.proxies else None,
                 timeout=self.request_timeout,
                 attempts=self.attempts,
                 before_request=self.before_request,
@@ -189,10 +196,13 @@ class SteamClient:
     @staticmethod
     def _games(result):
         items = result.get("games")
-        if items is None:
-            return [] if result.get("game_count", result.get("total_count")) == 0 else None
-        if not isinstance(items, list) or len(items) < result.get(
-            "total_count", result.get("game_count", 0)
+        counts = [result[key] for key in ("game_count", "total_count") if key in result]
+        if items is None and not counts:
+            return None
+        if items is None and counts and all(type(n) is int and n == 0 for n in counts):
+            return []
+        if not isinstance(items, list) or any(
+            type(n) is not int or n != len(items) for n in counts
         ):
             raise SteamError("Steam 返回的游戏列表不完整。")
         return items
@@ -219,16 +229,26 @@ class SteamClient:
 
     # ── 游戏详情 & 类型 ───────────────────────────────────────
 
+    def get_store_metadata(self, appid: int) -> dict:
+        genres = self.get_game_genres(appid)
+        cached = _genre_cache_get(appid)
+        return {
+            "genres": genres,
+            "appType": cached[1] if cached else None,
+            "cover": cached[2] if cached else None,
+        }
+
     def get_game_genres(self, appid: int) -> list[str]:
         """获取某个游戏的类型标签（进程级 TTL 缓存，跨查询复用）。"""
         cached = _genre_cache_get(appid)
         if cached is not None:
-            return cached
+            return cached[0]
 
         try:
             resp = self.session.get(
                 f"{BASE_STORE_API}/appdetails",
                 params={"appids": appid, "l": "zh-cn"},
+                proxies=self.proxies.copy() if self.proxies else None,
                 timeout=(3, 4),
                 allow_redirects=False,
             )
@@ -242,16 +262,24 @@ class SteamClient:
                 _genre_cache_set(appid, [])
                 return []
 
+            details = app_data.get("data", {})
             genres = list(
                 dict.fromkeys(
                     g["description"]
-                    for g in app_data.get("data", {}).get("genres", [])
+                    for g in details.get("genres", [])
                     if isinstance(g, dict)
                     and isinstance(g.get("description"), str)
                     and g["description"].strip()
                 )
             )
-            _genre_cache_set(appid, genres)
+            app_type = details.get("type")
+            cover = details.get("header_image")
+            _genre_cache_set(
+                appid,
+                genres,
+                app_type if isinstance(app_type, str) else None,
+                cover if isinstance(cover, str) else None,
+            )
             # 礼貌限速 —— 避免触发商店 API 频率限制（仅真实请求时等待，缓存命中不等待）
             time.sleep(0.3)
             return genres

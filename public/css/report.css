@@ -50,6 +50,23 @@ footer {
   font-size: 13px;
   color: #616f84;
 }
+.chart-figure {
+  print-color-adjust: exact;
+  break-inside: avoid;
+}
+.chart-figure img {
+  display: block;
+  width: 100%;
+  max-height: 225mm;
+  object-fit: contain;
+}
+.chart-figure details {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.chart-figure summary {
+  cursor: pointer;
+}
 div {
   padding: 9px 0;
   border-top: 1px solid #e8ebf3;

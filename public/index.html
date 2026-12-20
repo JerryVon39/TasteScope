@@ -61,6 +61,16 @@
             <button class="primary" id="submit">开始调查 <span data-icon="arrow"></span></button>
           </form>
           <p class="hint" id="hint"></p>
+          <div id="bangumiConnection" class="bangumi-connection" hidden>
+            <label for="bangumiRoute">Bangumi 线路</label>
+            <select id="bangumiRoute">
+              <option value="auto">自动</option>
+              <option value="direct">官方直连</option>
+              <option value="relay">Cloudflare 转发</option>
+            </select>
+            <button id="bangumiProbe" type="button">检测连接</button>
+            <span id="bangumiRouteStatus" role="status"></span>
+          </div>
         </div>
         <svg class="art" aria-hidden="true" viewBox="0 0 480 310">
           <defs>
@@ -140,8 +150,10 @@
       </div>
       <section id="dashboard" aria-label="调查结果"></section>
       <footer>
-        <span>TasteScope <small>v3.0</small></span
+        <span>TasteScope <small>v4.0</small></span
         ><span id="mode"></span>
+        <button id="openShareCard" type="button">综合名片</button>
+        <button id="openHistory">历史快照</button>
         <button class="policyLink">关于与隐私</button>
         <a
           id="project"
@@ -159,6 +171,51 @@
         >
       </footer>
     </main>
+    <dialog id="historyDialog" class="history-dialog" aria-labelledby="historyTitle">
+      <button class="close" aria-label="关闭历史快照" data-icon="close"></button>
+      <h2 id="historyTitle">历史快照</h2>
+      <p>
+        开启后可以手动保存当前报告。在这台设备的当前浏览器中查看或清理。导出的历史 JSON
+        包含账号标识和作品记录。
+      </p>
+      <label class="history-field"><input id="historyEnabled" type="checkbox" /> 开启手动保存</label>
+      <div class="history-actions">
+        <button id="historySave" type="button" class="primary">保存当前快照</button>
+        <button id="historyImport" type="button" class="border">导入快照 JSON</button>
+        <input id="historyFile" type="file" accept=".json,application/json" hidden />
+      </div>
+      <p class="note">保存 Steam 查询或读取完整的 Bangumi 收藏。每次保存都会记录当前统计范围。</p>
+      <div class="history-filters">
+        <label for="historyAccount">账号</label>
+        <select id="historyAccount"></select>
+        <label for="historySnapshot">快照</label>
+        <select id="historySnapshot"></select>
+      </div>
+      <div class="history-filters">
+        <label for="historyView">查看方式</label>
+        <select id="historyView">
+          <option value="snapshot">单份快照</option>
+          <option value="compare">快照对比</option>
+          <option value="week">周报</option>
+          <option value="month">月报</option>
+          <option value="year">年报</option>
+        </select>
+      </div>
+      <div id="historyBaselineRow" class="history-filters" hidden>
+        <label for="historyBaseline">对比起点</label>
+        <select id="historyBaseline"></select>
+      </div>
+      <div id="historyPeriodRow" class="history-filters" hidden>
+        <label for="historyPeriodDate">周期内任一天</label>
+        <input id="historyPeriodDate" type="date" />
+      </div>
+      <div id="historyDetail"></div>
+      <div class="history-actions">
+        <button id="historyExport" type="button" class="border">导出所选账号的历史</button>
+        <button id="historyClear" type="button" class="border">清空所选账号的历史</button>
+      </div>
+      <p id="historyStatus" role="status"></p>
+    </dialog>
     <dialog id="policy" aria-labelledby="policyTitle">
       <button class="close" aria-label="关闭" data-icon="close"></button>
       <h2 id="policyTitle">TasteScope · 关于与隐私</h2>
@@ -172,7 +229,7 @@
       <p id="retention"></p>
       <p id="regions"></p>
       <p>
-        浏览器保存主题偏好。导出的文件由你管理。隐藏账号后仍可能通过作品清单辨认个人，请谨慎分享。请勿在公开反馈中提交账号凭证、报告或个人信息。
+        浏览器保存主题和历史开关。开启后手动保存的快照只存在本机浏览器。导出文件由你管理，作品清单可能体现个人偏好。请勿在公开反馈中提交账号凭证、报告或个人信息。
       </p>
       <h3>使用条款</h3>
       <p>
@@ -194,7 +251,7 @@
             >下载 TasteScope 本地版 ↗</a
           >，按 README 的说明配置 Steam API Key 并启动。
         </li>
-        <li>查询自己的 Steam 账号。需要类型统计时，先点“分析游戏类型”。</li>
+        <li>查询自己的 Steam 账号。需要更多分类时，先点“补全分类与类型”。</li>
         <li>点“导出 JSON”，回到本页选择下载的文件。</li>
       </ol>
       <p>
@@ -209,7 +266,7 @@
       <h3>Steam</h3>
       <p id="steamGuide">
         输入 17 位 SteamID64、自定义名称或 Steam
-        个人主页链接。游戏库和时长需要公开游戏详情。可先分析游戏类型，再点“导出
+        个人主页链接。游戏库和时长需要公开游戏详情。可先补全分类与类型，再点“导出
         JSON”下载不含账号标识的游戏库文件，供静态版导入。
       </p>
       <p id="config"></p>
@@ -225,12 +282,149 @@
         无隶属关系。数据以平台实际返回为准，可能不完整或延迟。下载与保存前可选择匿名。
       </p>
     </dialog>
+    <dialog id="shareDialog" class="share-dialog" aria-labelledby="shareTitle">
+      <header class="share-header">
+        <h2 id="shareTitle">分享海报</h2>
+        <button
+          type="button"
+          class="close"
+          aria-label="关闭分享编辑器"
+          data-icon="close"
+          autofocus
+        ></button>
+      </header>
+      <div class="share-composer">
+        <div class="share-settings">
+          <fieldset>
+            <legend>纳入报告</legend>
+            <label class="share-toggle">
+              <input type="checkbox" id="share-steam" />
+              <span>Steam <small id="share-steam-detail"></small></span>
+            </label>
+            <label class="share-toggle">
+              <input type="checkbox" id="share-bangumi" />
+              <span>Bangumi <small id="share-bangumi-detail"></small></span>
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend>样式</legend>
+            <div class="share-inputs">
+              <label
+                >尺寸
+                <select id="shareSize">
+                  <option value="square">方形 · 1080 × 1080</option>
+                  <option value="portrait">竖版 · 1080 × 1920</option>
+                  <option value="landscape">横版 · 1920 × 1080</option>
+                </select>
+              </label>
+              <label
+                >主题
+                <select id="shareTheme">
+                  <option value="night">靛蓝夜色</option>
+                  <option value="rose">莓红暮色</option>
+                  <option value="paper">暖白纸张</option>
+                </select>
+              </label>
+            </div>
+            <div class="share-accent">
+              <label class="share-toggle"
+                ><input type="checkbox" id="shareCustomAccent" /> 自定义强调色</label
+              >
+              <input type="color" id="shareAccent" value="#a5bdff" aria-label="海报强调色" disabled />
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>展示内容</legend>
+            <label class="share-toggle"
+              ><input type="checkbox" id="shareAnonymous" checked /> 匿名预览</label
+            >
+            <label class="share-toggle"
+              ><input type="checkbox" id="shareAwards" checked /> 称号与徽章</label
+            >
+            <label class="share-toggle"
+              ><input type="checkbox" id="shareArt" /> 载入作品封面和可见头像</label
+            >
+            <div id="shareNamed" hidden>
+              <label class="share-signature"
+                >自定义签名
+                <input
+                  type="text"
+                  id="shareSignature"
+                  maxlength="60"
+                  autocomplete="off"
+                  placeholder="选填"
+                />
+              </label>
+              <label class="share-toggle"
+                ><input type="checkbox" id="shareQR" /> TasteScope 站点二维码</label
+              >
+            </div>
+          </fieldset>
+          <fieldset id="shareWorks" hidden>
+            <legend>代表作品</legend>
+            <div class="share-inputs">
+              <label
+                >平台
+                <select id="shareWorkPlatform"></select
+              ></label>
+              <label
+                >搜索作品 <input type="search" id="shareSearch" maxlength="100" autocomplete="off"
+              /></label>
+            </div>
+            <p class="note share-note" id="shareWorkStatus" role="status"></p>
+            <div id="shareWorkList" class="share-works" role="group" aria-label="选择代表作品"></div>
+          </fieldset>
+        </div>
+        <figure class="share-preview">
+          <div id="sharePreview" class="share-image" data-size="square">
+            <p id="shareEmpty" class="note">
+              勾选已有报告即可预览。可切换平台查询或打开示例，再回来制作综合名片。
+            </p>
+            <canvas id="shareCanvas" role="img" width="1" height="1" hidden></canvas>
+          </div>
+          <figcaption>
+            <p id="shareCaption"></p>
+            <p class="note share-note">
+              匿名会隐藏昵称、头像、签名和链接。作品及统计仍可能体现个人偏好，分享前请确认。
+            </p>
+            <p id="shareStatus" class="note share-note" role="status"></p>
+            <button id="shareDownload" type="button" class="primary" disabled>
+              <span data-icon="download"></span>下载 PNG
+            </button>
+          </figcaption>
+        </figure>
+      </div>
+    </dialog>
+    <dialog id="recapDialog" class="recap-dialog" aria-labelledby="recapTitle">
+      <header class="recap-header">
+        <div class="recap-top">
+          <h2 id="recapTitle">趣味回顾</h2>
+          <button
+            class="close"
+            type="button"
+            aria-label="关闭回顾，返回详细报告"
+            data-icon="close"
+          ></button>
+        </div>
+        <p id="recapPosition" class="note" aria-live="polite"></p>
+        <progress id="recapProgress" aria-label="回顾进度" value="0" max="1"></progress>
+      </header>
+      <div id="recapStage" class="recap-stage"></div>
+      <div class="recap-navigation" role="group" aria-label="回顾章节导航">
+        <button id="recapPrevious" class="border" type="button">上一章</button>
+        <label for="recapChapter" class="recap-chapter-label">跳转章节</label>
+        <select id="recapChapter" aria-label="跳转章节"></select>
+        <button id="recapNext" class="primary" type="button">下一章</button>
+      </div>
+      <p class="note recap-keys">也可按左右方向键或在内容区左右滑动切换章节。</p>
+    </dialog>
     <dialog id="preview">
       <div class="dialoghead">
         <h2>导出报告</h2>
         <button class="close" aria-label="关闭" data-icon="close"></button>
       </div>
       <div class="options">
+        <label><input type="checkbox" id="exportCovers" /> 嵌入可用封面</label>
         <label><input type="checkbox" id="anonymous" /> 隐藏昵称与账号</label
         ><select id="scope" aria-label="导出范围">
           <option value="summary">统计摘要</option>

@@ -1,3 +1,5 @@
+import { bangumiPath, fetchBangumi } from './bangumi.mjs'
+
 // 独立于 Cloudflare 运行时，以便在 Node 中用模拟 Steam 响应做端到端校验。
 const OP = 'https://steamcommunity.com/openid/login'
 const NS = 'http://specs.openid.net/auth/2.0'
@@ -115,9 +117,10 @@ async function verify(url, login, fetcher) {
 const duration = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : null)
 function games(result) {
   if (!result) return null
-  const count = result.game_count ?? result.total_count
-  if (!result.games && count === 0) return []
-  if (!Array.isArray(result.games) || (count != null && count !== result.games.length)) return null
+  const counts = ['game_count', 'total_count'].filter((key) => Object.hasOwn(result, key))
+  if (result.games == null && counts.length && counts.every((key) => result[key] === 0)) return []
+  if (!Array.isArray(result.games) || counts.some((key) => result[key] !== result.games.length))
+    return null
   const seen = new Set(),
     rows = []
   for (const g of result.games) {
@@ -173,21 +176,25 @@ async function summary(uid, secret, fetcher) {
   }
   return data
 }
-async function genres(appid, fetcher, ctx) {
+async function storeMetadata(appid, fetcher, ctx) {
   const url = `https://store.steampowered.com/api/appdetails?appids=${appid}&l=zh-cn`
   const cache = globalThis.caches?.default
-  const cached = await cache?.match(url)
+  const cacheKey = url + '&tastescope=store-metadata-v2'
+  const cached = await cache?.match(cacheKey)
   if (cached) return cached.json()
   const res = await fetcher(url, { redirect: 'manual', signal: AbortSignal.timeout(8000) })
   if (res.status === 429) throw new Problem(429, 'Steam 商店限流，请稍后再试。', 60)
-  if (!res.ok) return []
-  const tags = (await res.json())[appid]?.data?.genres
-  if (!Array.isArray(tags)) return []
-  const result = [...new Set(tags.map((t) => t.description).filter((s) => typeof s === 'string' && s))]
-  if (result.length && cache)
+  if (!res.ok) return { genres: [], appType: null, cover: null }
+  const data = (await res.json())[appid]?.data
+  const tags = Array.isArray(data?.genres) ? data.genres : []
+  const genres = [...new Set(tags.map((t) => t?.description).filter((s) => typeof s === 'string' && s))]
+  const appType = typeof data?.type === 'string' ? data.type : null
+  const cover = typeof data?.header_image === 'string' ? data.header_image : null
+  const result = { genres, appType, cover }
+  if ((genres.length || appType || cover) && cache)
     ctx.waitUntil(
       cache
-        .put(url, Response.json(result, { headers: { 'Cache-Control': 'public, max-age=604800' } }))
+        .put(cacheKey, Response.json(result, { headers: { 'Cache-Control': 'public, max-age=604800' } }))
         .catch(() => {}),
     )
   return result
@@ -196,6 +203,20 @@ async function execute(req, env, guard, fetcher, ctx) {
   const site = new URL(env.SITE_URL)
   const url = new URL(req.url)
   const action = url.pathname.slice(1)
+  if (action.startsWith('bangumi/')) {
+    check(req.headers.get('Origin') === site.origin, 403, '来源无效。')
+    check(req.method === 'GET', 405, '请求方法不允许。')
+    const path = bangumiPath(url)
+    check(path, 400, 'Bangumi 请求格式错误。')
+    // Reuse the deployment secret for keyed rate-limit identifiers.
+    check(env.TOKEN_KEY?.length >= 40, 503, 'Bangumi 备用线路尚未配置。')
+    const ip = await hash(
+      'bangumi:' + env.TOKEN_KEY + ':' + (req.headers.get('CF-Connecting-IP') || 'local'),
+    )
+    const { wait } = await guard.reserve({ ip, action: 'bangumi' })
+    if (wait) throw new Problem(429, 'Bangumi 备用线路请求过于频繁。', wait)
+    return fetchBangumi(path, fetcher, req.signal)
+  }
   const navigation = ['start', 'callback'].includes(action)
   if (req.method === 'GET' && action === 'health')
     return Response.json({ ok: true, configured: Boolean(env.STEAM_API_KEY && env.TOKEN_KEY) })
@@ -292,7 +313,7 @@ async function execute(req, env, guard, fetcher, ctx) {
   }
   const ticket = await open(key, 'games', data.ticket, 403)
   check(ticket.sid === session.sid && ticket.ids.includes(data.id), 403, '游戏不在当前报告范围内。')
-  return Response.json({ ok: true, genres: await genres(data.id, fetcher, ctx) })
+  return Response.json({ ok: true, ...(await storeMetadata(data.id, fetcher, ctx)) })
 }
 export async function serve(req, env, guard, fetcher = fetch, ctx) {
   const origin = new URL(env.SITE_URL).origin

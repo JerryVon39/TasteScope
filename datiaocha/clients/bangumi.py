@@ -5,6 +5,7 @@ import re
 import requests
 
 from ..errors import AppError
+from ..settings import DEFAULT_BANGUMI_AGENT
 from .http import build_session, retry_after
 from .validation import integer, invalid, mapping, score, text
 
@@ -24,9 +25,10 @@ def user_id(value):
 
 
 class BangumiClient:
-    def __init__(self, mirror=False, agent="local/TasteScope/3.0.0"):
+    def __init__(self, mirror=False, agent=DEFAULT_BANGUMI_AGENT, *, proxy=""):
         self.host = "api.bangumi.lol" if mirror else "api.bgm.tv"
         self.session = build_session(headers={"User-Agent": agent, "Accept": "application/json"})
+        self.proxies = {"https": proxy} if proxy else None
 
     def get(self, path, **params):
         try:
@@ -34,6 +36,7 @@ class BangumiClient:
                 f"https://{self.host}/v0/{path}",
                 params=params,
                 timeout=(5, 12),
+                proxies=self.proxies,
                 allow_redirects=False,
             )
             if res.status_code == 404:
@@ -80,13 +83,18 @@ class BangumiClient:
             sid = row.get("subject_id") or sub.get("id")
             if not sid:
                 raise AppError("条目缺少编号，无法完成统计。", 502)
+            updated_at = row.get("updated_at")
+            images = mapping(sub.get("images"))
+            poster = images.get("large") or images.get("common")
             items.append(
                 {
                     "id": str(integer(sid, 1)),
                     "type": integer(row["type"], 1, 5),
                     "rate": integer(row.get("rate", 0), 0, 10),
                     "comment": text(row.get("comment")),
-                    "cover": text(mapping(sub.get("images")).get("small"), None),
+                    "cover": text(images.get("small"), None),
+                    **({"poster": poster} if isinstance(poster, str) else {}),
+                    **({"collectionUpdatedAt": updated_at} if isinstance(updated_at, str) else {}),
                     **subject(sub),
                 }
             )
@@ -98,9 +106,15 @@ def subject(sub):
     if not isinstance(tags, list):
         raise invalid()
     names = [text(mapping(t).get("name")).strip() for t in tags]
+    popularity = sub.get("collection_total")
     return {
         "title": text(sub.get("name_cn")) or text(sub.get("name"), "条目信息不可用"),
         "year": text(sub.get("date"))[:4],
         "score": score(sub.get("score") or mapping(sub.get("rating")).get("score")),
         "tags": list(dict.fromkeys(n for n in names if n)),
+        **(
+            {"collectionTotal": popularity}
+            if type(popularity) is int and 0 < popularity <= 2**53 - 1
+            else {}
+        ),
     }

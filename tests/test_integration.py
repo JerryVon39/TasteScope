@@ -81,6 +81,31 @@ def test_bad_page(client, payload):
     assert client.post(API + "collections", json=payload).status_code == 400
 
 
+def test_bangumi_uses_its_own_proxy(monkeypatch, tmp_path):
+    from datiaocha.settings import load_settings
+
+    monkeypatch.setenv("STEAM_PROXY", "http://127.0.0.1:8080")
+    monkeypatch.setenv("BANGUMI_PROXY", "http://127.0.0.1:8081")
+    config = load_settings(tmp_path / ".env")
+    requests_seen = []
+
+    def get(self, url, **kwargs):
+        from requests import Response
+
+        requests_seen.append((url, kwargs["proxies"]))
+        result = Response()
+        result.status_code = 200
+        result._content = b'{"id": 42, "username": "demo"}'
+        return result
+
+    monkeypatch.setattr("requests.Session.get", get)
+    assert (
+        create_app(config).test_client().post(API + "profile", json={"q": "demo"}).status_code
+        == 200
+    )
+    assert requests_seen == [(ROOT + "users/demo", {"https": "http://127.0.0.1:8081"})]
+
+
 @responses.activate
 def test_mirror():
     c = create_app(Settings(bangumi_mirror=True)).test_client()

@@ -1,15 +1,157 @@
+import { analyzeThemes } from './preferences.js'
+
 export const states = ['全部收藏', '想看', '看过', '在看', '搁置', '抛弃']
 const numberFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
 export const num = (x) => numberFormat.format(x)
-const percent = (v, n) => (n ? num((100 * v) / n) + '%' : '—')
+export const percent = (v, n) => (n ? num((100 * v) / n) + '%' : '—')
 const sum = (items, fn) => items.reduce((a, b) => a + fn(b), 0)
-const hours = (m) => (m == null ? '—' : m > 0 && m < 60 ? `${m} 分钟` : `${num(m / 60)} 小时`)
+export const hours = (m) => (m == null ? '—' : m > 0 && m < 60 ? `${m} 分钟` : `${num(m / 60)} 小时`)
 const metric = (label, value, note) => [label, String(value), note]
 const row = (label, value, detail = '', weight = null) => ({
   cells: [String(label), String(value), String(detail)],
   weight,
 })
 const block = (title, note, rows) => ({ title, note, rows })
+export const steamScopes = {
+  all: '全部应用',
+  games: '仅已识别游戏',
+  custom: '自定义排除',
+}
+const appLabels = { game: '游戏', software: '软件 / 工具', unknown: '待分类' }
+// These storefronts describe the product as software even when appdetails returns "game".
+const knownSoftware = new Set([365670, 431960, 993090, 1366800])
+
+export function steamAppKind(app) {
+  if (knownSoftware.has(app.id) || ['application', 'software', 'tool'].includes(app.appType))
+    return 'software'
+  return app.appType === 'game' ? 'game' : 'unknown'
+}
+
+export function steamStoreCandidates(data) {
+  return [...(data.games || [])]
+    .filter((app) => app.minutes > 0)
+    .sort((a, b) => b.minutes - a.minutes)
+    .slice(0, 30)
+    .filter(
+      (app) =>
+        !app.storeMetadataLoaded &&
+        (!app.appType || (steamAppKind(app) === 'game' && !app.genres?.length)),
+    )
+}
+
+export function rankByMinutes(apps, field) {
+  const ranks = new Map()
+  let rank = 0
+  let previous
+  for (const [index, app] of apps.entries()) {
+    if (app[field] !== previous) rank = index + 1
+    ranks.set(app.id, rank)
+    previous = app[field]
+  }
+  return ranks
+}
+
+export function steamRecentPreferences(played, recent) {
+  if (recent === null) return null
+  const active = recent.filter((app) => app.recent > 0)
+  const lifetimeRank = rankByMinutes(played, 'minutes')
+  const recentRank = rankByMinutes(active, 'recent')
+  const recentLeaders = active.filter((app) => recentRank.get(app.id) <= 10)
+  const recentIds = new Set(recent.map((app) => app.id))
+  const rankLabel = (app) =>
+    `近两周第 ${recentRank.get(app.id)}，累计第 ${lifetimeRank.get(app.id)}。近两周 ${hours(app.recent)}。`
+  const standouts = recentLeaders.filter((app) => {
+    const lifetime = lifetimeRank.get(app.id)
+    const current = recentRank.get(app.id)
+    return lifetime && lifetime - current >= 3
+  })
+  const favorites = recentLeaders.filter((app) => lifetimeRank.get(app.id) <= 10)
+  const recentOnly = recentLeaders.filter((app) => !lifetimeRank.has(app.id))
+  const absent = played.filter((app) => lifetimeRank.get(app.id) <= 10 && !recentIds.has(app.id))
+  return block('近期偏好', '按当前范围内的 Steam 累计与近两周记录比较，同一时长并列。', [
+    ...standouts.slice(0, 3).map((app) => row('近期排名更靠前', app.title, rankLabel(app))),
+    ...favorites.slice(0, 3).map((app) => row('双榜常驻', app.title, rankLabel(app))),
+    ...recentOnly
+      .slice(0, 3)
+      .map((app) =>
+        row(
+          '近期有记录',
+          app.title,
+          `近两周第 ${recentRank.get(app.id)}，记录 ${hours(app.recent)}。累计排名不可用。`,
+        ),
+      ),
+    ...absent
+      .slice(0, 3)
+      .map((app) =>
+        row(
+          '累计热门',
+          app.title,
+          `累计第 ${lifetimeRank.get(app.id)}，记录 ${hours(app.minutes)}。本次近期列表未出现。`,
+        ),
+      ),
+  ])
+}
+
+function steamInsights(played, recent, total) {
+  const insights = []
+  if (total > 0) {
+    insights.push(
+      row(
+        '累计时长相当于',
+        num(total / 1440) + ' 天',
+        '按每天 24 小时换算。并行启动的应用可能重复计时。',
+      ),
+    )
+    const leaders = played.slice(0, 10)
+    insights.push(
+      row(
+        '累计时长第一',
+        played[0].title,
+        `记录 ${hours(played[0].minutes)}，占当前范围内累计时长的 ${percent(played[0].minutes, total)}。`,
+      ),
+    )
+    if (played.length >= 3) {
+      const milestones = [50, 80, 90]
+      let cumulative = 0
+      const reached = []
+      for (const [index, app] of played.entries()) {
+        cumulative += app.minutes
+        while (milestones.length && cumulative * 100 >= milestones[0] * total)
+          reached.push(`${milestones.shift()}% 需 ${index + 1} 款`)
+        if (!milestones.length) break
+      }
+      insights.push(
+        row(
+          '时长集中度',
+          reached.join(' · '),
+          `在已启动应用中，${[3, 5, 10]
+            .filter((n) => n <= played.length)
+            .map(
+              (n) =>
+                `前 ${n} 款占 ${percent(
+                  sum(leaders.slice(0, n), (app) => app.minutes),
+                  total,
+                )}`,
+            )
+            .join('，')}。`,
+        ),
+      )
+    }
+  }
+  const recentTotal = sum(recent, (app) => app.recent)
+  if (recentTotal > 0) {
+    const first = recent[0]
+    const rank = rankByMinutes(played, 'minutes').get(first.id)
+    insights.push(
+      row(
+        '近两周时长第一',
+        first.title,
+        `${hours(first.recent)}，占当前可见近期时长的 ${percent(first.recent, recentTotal)}。${rank ? `累计时长排第 ${rank}。` : ''}`,
+      ),
+    )
+  }
+  return insights
+}
 function groups(items, labels, unit, weight = () => 1) {
   const counts = new Map()
   for (const x of items)
@@ -19,15 +161,41 @@ function groups(items, labels, unit, weight = () => 1) {
     .slice(0, 15)
     .map(([k, n]) => row(k, unit ? num(n) + unit : hours(n), '', n))
 }
-export function steamStats(data) {
-  const games = [...(data.games || [])].sort((a, b) => b.minutes - a.minutes)
+export function steamStats(data, scope = 'all', excluded = new Set()) {
+  const withAppType = (app) => ({ ...app, appType: app.appType ?? data.appTypes?.[app.id] })
+  const library = (data.games || []).map(withAppType).sort((a, b) => b.minutes - a.minutes)
+  const owned = new Map(library.map((app) => [app.id, app]))
+  const recent = [...(data.recent || [])]
+    .map((app) => ({
+      ...withAppType(app),
+      appType: owned.get(app.id)?.appType ?? app.appType ?? data.appTypes?.[app.id],
+    }))
+    .sort((a, b) => b.recent - a.recent)
+  const recentOnly = recent.filter((app) => !owned.has(app.id))
+  const inScope = (app) =>
+    scope === 'games' ? steamAppKind(app) === 'game' : scope !== 'custom' || !excluded.has(app.id)
+  const games = library.filter(inScope)
   const visible = games.filter((g) => g.minutes != null)
   const played = visible.filter((g) => g.minutes > 0)
   const total = sum(visible, (g) => g.minutes)
   const top = played.slice(0, 30)
   const tagged = top.filter((g) => g.genres?.length)
-  const recent = [...(data.recent || [])].sort((a, b) => b.recent - a.recent)
-  const recentVisible = recent.filter((g) => g.recent != null)
+  const recentScope = recent.filter(inScope)
+  const recentVisible = recentScope.filter((g) => g.recent != null)
+  const classified = { game: 0, software: 0, unknown: 0 }
+  for (const app of library) classified[steamAppKind(app)]++
+  const removed = library.length - games.length
+  const recentRemoved = recent.length - recentScope.length
+  const libraryNote = data.games
+    ? `游戏库纳入 ${games.length} / ${library.length} 款，排除 ${removed} 款。`
+    : '游戏库不可用。'
+  const recentNote = data.recent
+    ? `近两周纳入 ${recentScope.length} / ${recent.length} 条，排除 ${recentRemoved} 条。`
+    : '近期记录不可用。'
+  const scopeNote = `统计范围 · ${steamScopes[scope]}。 ${libraryNote} ${recentNote}`
+  const classificationNote = data.games
+    ? `应用库识别为游戏 ${classified.game} 款、软件 / 工具 ${classified.software} 款、待分类 ${classified.unknown} 款。`
+    : ''
   const share = (n) =>
     percent(
       sum(played.slice(0, n), (g) => g.minutes),
@@ -35,7 +203,7 @@ export function steamStats(data) {
     )
   const metrics = [
     metric(
-      '游戏总数',
+      scope === 'games' ? '已识别游戏数' : '应用总数',
       data.games ? num(games.length) : '—',
       data.games
         ? visible.length !== games.length
@@ -50,29 +218,29 @@ export function steamStats(data) {
     ),
     metric(
       '近两周',
-      data.recent && (!recent.length || recentVisible.length)
+      data.recent && (!recentScope.length || recentVisible.length)
         ? hours(sum(recentVisible, (g) => g.recent))
         : '—',
-      data.recent ? `${recent.length} 款游戏有记录` : '近期记录不可用',
+      data.recent ? `${recentScope.length} 款应用有记录` : '近期记录不可用',
     ),
     metric(
-      '游戏启动率',
+      '启动率',
       percent(played.length, visible.length),
-      data.games ? `玩过 ${played.length} / ${visible.length} 款` : '暂无数据',
+      data.games ? `启动过 ${played.length} / ${visible.length} 款` : '暂无数据',
     ),
   ]
   const bands = [0, 1, 60, 600, 3000, 6000, Infinity]
   const sections = [
     block(
       '游玩时长 Top 10',
-      `占比按可见游戏总时长计算 · 第一名占 ${share(1)}`,
+      `占比按当前范围可见应用的总时长计算 · 第一名占 ${share(1)}`,
       played
         .slice(0, 10)
         .map((g) => row(g.title, hours(g.minutes), percent(g.minutes, total), g.minutes)),
     ),
     block(
       '时长分布',
-      '仅统计时长可见的游戏',
+      '仅统计时长可见的应用',
       data.games
         ? [
             '从未启动',
@@ -96,7 +264,7 @@ export function steamStats(data) {
     ),
     block(
       '类型偏好',
-      `按时长前 ${top.length} 款已玩游戏统计，已取得 ${tagged.length} 款标签。多类型分别计入。`,
+      `按时长前 ${top.length} 款已启动应用统计，已取得 ${tagged.length} 款标签。多类型分别计入。`,
       groups(tagged, (g) => g.genres, ' 款'),
     ),
   ]
@@ -104,7 +272,7 @@ export function steamStats(data) {
     sections.push(
       block(
         '各类型游玩时长',
-        '多类型游戏重复计入，请勿相加',
+        '多类型应用重复计入',
         groups(
           tagged,
           (g) => g.genres,
@@ -113,15 +281,45 @@ export function steamStats(data) {
         ),
       ),
     )
+  const recentPreferences = steamRecentPreferences(played, data.recent == null ? null : recentScope)
+  if (recentPreferences?.rows.length) sections.push(recentPreferences)
+  const entry = (app) => ({
+    title: app.title,
+    type: app.minutes == null ? 3 : app.minutes ? 1 : 2,
+    id: app.id,
+    included: inScope(app),
+    cells: [
+      app.title,
+      hours(app.minutes),
+      `${appLabels[steamAppKind(app)]} · 占比 ${inScope(app) && app.minutes != null ? percent(app.minutes, total) : '—'}`,
+    ],
+  })
+  sections.push({
+    ...block('数据解读', scopeNote, steamInsights(played, recentVisible, total)),
+    kind: 'insights',
+  })
   return {
     metrics,
     sections,
-    entries: games.map((g) => ({
-      title: g.title,
-      type: g.minutes == null ? 3 : g.minutes ? 1 : 2,
-      id: g.id,
-      cells: [g.title, hours(g.minutes), `占比 ${g.minutes == null ? '—' : percent(g.minutes, total)}`],
-    })),
+    scopeNote,
+    classificationNote,
+    incompleteClassification: data.incompleteClassification === true,
+    // “仅已识别游戏”隐藏了未知项，评估分类覆盖时仍需计入。手动排除则尊重用户选择。
+    unclassified:
+      data.games == null
+        ? null
+        : scope === 'custom'
+          ? games.filter((app) => steamAppKind(app) === 'unknown').length
+          : classified.unknown,
+    scopedGames: data.games === null ? null : games,
+    scopedRecent: data.recent === null ? null : recentScope,
+    entries: games.map(entry),
+    applicationEntries: library.map(entry).concat(
+      recentOnly.map((app) => ({
+        ...entry(app),
+        cells: [app.title, hours(app.recent), `${appLabels[steamAppKind(app)]} · 仅出现在近期记录`],
+      })),
+    ),
     top,
   }
 }
@@ -133,6 +331,92 @@ function distribution(xs, key) {
     return row(String(i + 1) + ' 分', `${n} 部`, percent(n, xs.length), n)
   }).reverse()
 }
+
+function bangumiInsights(items, rated, compared, scope, median) {
+  if (!items.length) return []
+  const note = `范围为「${states[scope]}」，已读取 ${items.length} 部。`
+  const insights = [
+    row(
+      '评分覆盖率',
+      percent(rated.length, items.length),
+      `${note} 已评 ${rated.length} 部，未评 ${items.length - rated.length} 部。`,
+    ),
+  ]
+  if (!rated.length) return insights
+
+  const counts = Array(11).fill(0)
+  for (const item of rated) counts[item.rate]++
+  const maxCount = Math.max(...counts)
+  const modes = counts
+    .map((n, score) => (n === maxCount ? score : null))
+    .filter((score) => score !== null)
+  const average = sum(rated, (item) => item.rate) / rated.length
+  const deviation = Math.sqrt(sum(rated, (item) => (item.rate - average) ** 2) / rated.length)
+  insights.push(
+    row(
+      '个人评分习惯',
+      `最常给 ${modes.join(' / ')} 分 · 中位数 ${median}`,
+      `样本 ${rated.length} 部。9 分及以上占 ${percent(counts[9] + counts[10], rated.length)}，满分 ${counts[10]} 部，占 ${percent(counts[10], rated.length)}，标准差 ${deviation.toFixed(2)} 分。`,
+    ),
+  )
+
+  const paired = compared.length
+  if (paired >= 5) {
+    const personal = sum(compared, (item) => item.rate) / paired
+    const platform = sum(compared, (item) => item.score) / paired
+    const difference = personal - platform
+    const absolute = sum(compared, (item) => Math.abs(item.rate - item.score)) / paired
+    const title =
+      difference >= 0.05
+        ? '平均给分高于平台'
+        : difference <= -0.05
+          ? '平均给分低于平台'
+          : '平均给分接近平台'
+    insights.push(
+      row(
+        title,
+        `${difference > 0 ? '+' : ''}${difference.toFixed(2)} 分`,
+        `双方都有评分的 ${paired} 部，个人均分 ${personal.toFixed(2)}，平台均分 ${platform.toFixed(2)}，平均绝对分差 ${absolute.toFixed(2)}。`,
+      ),
+    )
+    if (paired >= 10) {
+      const denominator = Math.sqrt(
+        sum(compared, (item) => (item.rate - personal) ** 2) *
+          sum(compared, (item) => (item.score - platform) ** 2),
+      )
+      if (denominator > 0) {
+        const correlation =
+          sum(compared, (item) => (item.rate - personal) * (item.score - platform)) / denominator
+        insights.push(
+          row(
+            '评分走势相关性',
+            correlation.toFixed(2),
+            `同一组 ${paired} 部作品。接近 +1 表示升降较一致，接近 -1 表示升降方向较相反。`,
+          ),
+        )
+      }
+    }
+  } else {
+    insights.push(row('与平台比对', `${paired} 部可比`, '至少有 5 部双方都评分的作品才生成比较解读。'))
+  }
+
+  const favorite = compared
+    .filter((item) => item.rate >= 8 && item.rate - item.score >= 1)
+    .sort((a, b) => b.rate - b.score - (a.rate - a.score))[0]
+  if (favorite) {
+    insights.push(
+      row(
+        '个人更偏爱的一部',
+        favorite.title,
+        `个人 ${favorite.rate} 分，平台 ${favorite.score} 分，相差 +${(favorite.rate - favorite.score).toFixed(1)} 分。`,
+      ),
+    )
+  } else if (counts[10]) {
+    insights.push(row('满分作品之一', rated[0].title, `当前范围共给出 ${counts[10]} 个满分。`))
+  }
+  return insights
+}
+
 export function bangumiStats(data, scope = 2) {
   const items = data.items
   const xs = scope ? items.filter((x) => x.type === scope) : items
@@ -158,7 +442,7 @@ export function bangumiStats(data, scope = 2) {
     ),
     metric('平均评分差', avg(compared), `个人减平台 · ${compared.length} 部可比`),
   ]
-  const tags = xs.filter((x) => x.tags.length)
+  const themes = analyzeThemes(xs)
   const dates = xs.filter((x) => /^\d{4}$/.test(x.year))
   const sections = [
     block(
@@ -175,9 +459,11 @@ export function bangumiStats(data, scope = 2) {
       }),
     ),
     block(
-      '偏好标签',
-      `${tags.length} / ${xs.length} 部有标签 · 前 15 名 · ${xs.filter((x) => x.full).length} 部已补全，其余使用摘要标签`,
-      groups(tags, (x) => x.tags, ' 部'),
+      '题材覆盖',
+      `${themes.covered} / ${xs.length} 部可识别题材 · 按当前范围标注次数排序 · 前 15 名`,
+      themes.topics
+        .slice(0, 15)
+        .map((topic) => row(topic.name, `${num(topic.count)} 部`, '', topic.count)),
     ),
     block(
       '首播年份',
@@ -217,9 +503,17 @@ export function bangumiStats(data, scope = 2) {
         ),
     ),
   ]
+  const scopeNote = `解读范围 · ${states[scope]}${data.complete ? '' : '（只统计已读取部分）'}`
+  sections.push({
+    ...block('数据解读', scopeNote, bangumiInsights(xs, rated, compared, scope, median)),
+    kind: 'insights',
+  })
   return {
     metrics,
     sections,
+    scopeNote,
+    scopedItems: xs,
+    themes,
     entries: items.map((x) => ({
       title: x.title,
       type: x.type,

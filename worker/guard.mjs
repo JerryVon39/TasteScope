@@ -28,6 +28,10 @@ export class Ledger {
     return 0
   }
   reserve({ ip, action, session, user }, now) {
+    if (action === 'bangumi') {
+      const wait = this.quota('bangumi-ip:' + ip, 1, 90, 60, now)
+      return { wait: wait || this.quota('bangumi-global', 1, 300, 60, now) }
+    }
     let wait = this.quota('ip:' + ip, 1, 90, 60, now)
     if (wait) return { wait }
     if (['login', 'callback', 'exchange'].includes(action))

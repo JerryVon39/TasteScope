@@ -18,7 +18,7 @@ const OP = 'https://steamcommunity.com/openid/login'
 const uid = '76561198000000001'
 const verifier = randomBytes(32).toString('base64url')
 const challenge = createHash('sha256').update(verifier).digest('base64url')
-function setup(t) {
+function setup(t, owned) {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
   const ledger = new Ledger({
@@ -53,7 +53,7 @@ function setup(t) {
     const data = url.includes('GetPlayerSummaries')
       ? { players: [{ steamid: uid, personaname: 'Player' }] }
       : url.includes('GetOwnedGames')
-        ? {
+        ? owned ?? {
             games: [
               { appid: 1, name: 'A', playtime_forever: 120 },
               { appid: 2, name: 'B', playtime_forever: 0 },
@@ -147,6 +147,16 @@ function setup(t) {
     },
   }
 }
+test('Steam 异常数量不生成完整库或补全凭证', async (t) => {
+  for (const fields of [{ game_count: 0 }, { game_count: null }, { game_count: 1, total_count: 2 }]) {
+    const f = setup(t, { ...fields, games: [{ appid: 1, playtime_forever: 5 }] })
+    const result = await (await f.post('/summary', {}, await f.login())).json()
+    assert.equal(result.games, null)
+    assert.equal(result.ticket, null)
+    assert.ok(result.warnings.length)
+  }
+})
+
 test('official OpenID, verifier binding, Steam, ticket isolation, logout', async (t) => {
   const f = setup(t)
   const code = await f.code()

@@ -115,13 +115,14 @@ class Shared:
             except AppError:
                 pass  # 仅解锁失败时等待 TTL，不丢弃已取得的结果
 
-    def genres(self, appid, fetch):
-        key = self.prefix + "genre:" + str(appid)
+    def store_metadata(self, appid, fetch):
+        key = self.prefix + "store-metadata-v2:" + str(appid)
         cached = self.call("get", key)
         if cached is not None:
             return json.loads(cached)
         with self.exclusive("genre:" + str(appid), 15):
             self.limit("steam-store", 120)
-            genres = fetch(appid)
-            self.call("set", key, json.dumps(genres), ex=604800 if genres else 20)
-            return genres
+            metadata = fetch(appid)
+            ttl = 604800 if metadata["genres"] or metadata["appType"] or metadata["cover"] else 20
+            self.call("set", key, json.dumps(metadata), ex=ttl)
+            return metadata

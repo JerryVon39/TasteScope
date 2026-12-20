@@ -50,7 +50,7 @@ def main():
                 thread.join(3)
             return
         print(
-            f"TasteScope · 大调查 v3.0  {url}\n报告目录  {cfg.output_dir}\n按 Ctrl+C 停止",
+            f"TasteScope · 大调查 v{__version__}  {url}\n报告目录  {cfg.output_dir}\n按 Ctrl+C 停止",
             flush=True,
         )
         if "--open" in sys.argv and not os.getenv("DATIAOCHA_NO_BROWSER"):

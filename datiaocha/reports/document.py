@@ -1,5 +1,7 @@
 """仅把结构化报告块写入本机，模板固定，所有文本由 Jinja 转义。"""
 
+import base64
+
 from jinja2 import Environment, FileSystemLoader
 
 from ..errors import AppError
@@ -29,6 +31,36 @@ def save_document(payload, directory):
             raise AppError("报告缺少文本字段")
 
     check_fields(model, ["name", "caption", "source"])
+    charts = model.get("charts", [])
+    if not isinstance(charts, list) or len(charts) > 12:
+        raise AppError("报告图表数量无效")
+    for chart in charts:
+        check_fields(chart, ["title", "note", "image"])
+        image = chart["image"]
+        mime, sep, encoded = image.partition(",")
+        signatures = {
+            "data:image/png;base64": b"\x89PNG\r\n\x1a\n",
+            "data:image/jpeg;base64": b"\xff\xd8\xff",
+        }
+        if not sep or mime not in signatures or len(encoded) > 2_000_000:
+            raise AppError("报告图表图片无效")
+        try:
+            if not base64.b64decode(encoded, validate=True).startswith(signatures[mime]):
+                raise ValueError
+        except ValueError:
+            raise AppError("报告图表图片无效") from None
+        rows = chart.get("rows")
+        if (
+            not isinstance(rows, list)
+            or len(rows) > 80
+            or any(
+                not isinstance(row, list)
+                or not 1 <= len(row) <= 3
+                or not all(isinstance(cell, str) for cell in row)
+                for row in rows
+            )
+        ):
+            raise AppError("报告图表明细无效")
     sections = model.get("sections")
     if not isinstance(sections, list) or not 1 <= len(sections) <= 32:
         raise AppError("报告章节无效")

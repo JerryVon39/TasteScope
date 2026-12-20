@@ -40,6 +40,9 @@ function cleanGames(list, raw = false) {
         invalid('游戏类型格式错误。')
       entry.genres = [...new Set(game.genres.map((v) => v.trim()).filter(Boolean))]
     }
+    if (!raw && typeof game.appType === 'string' && /^[a-z_]{1,24}$/.test(game.appType))
+      entry.appType = game.appType
+    if (!raw && typeof game.cover === 'string' && game.cover.length <= 512) entry.cover = game.cover
     return entry
   })
 }
@@ -53,6 +56,7 @@ export function snapshotJSON(data, { demo = false } = {}) {
     version: 1,
     demo,
     exportedAt: new Date().toISOString(),
+    ...(data.incompleteClassification === true ? { incompleteClassification: true } : {}),
     games: cleanGames(data.games),
     recent: cleanGames(data.recent),
   }
@@ -75,9 +79,11 @@ export function parseSteamJSON(content) {
     id = '',
     demo = false
   if (raw) {
-    const { games: items, game_count: count } = doc.response
-    games = cleanGames(items ?? (count === 0 ? [] : undefined), true)
-    if (!games || (count != null && count !== games.length)) invalid('游戏库记录数与总数不符。')
+    const counts = ['game_count', 'total_count'].filter((key) => Object.hasOwn(doc.response, key))
+    const empty = counts.length && counts.every((key) => doc.response[key] === 0)
+    games = cleanGames(doc.response.games ?? (empty ? [] : undefined), true)
+    if (!games || counts.some((key) => doc.response[key] !== games.length))
+      invalid('游戏库记录数与总数不符。')
     recent = null
   } else {
     if (doc.format !== FORMAT || doc.version !== 1)
@@ -107,6 +113,7 @@ export function parseSteamJSON(content) {
     warnings,
     complete: warnings.length === 0,
     imported: true,
+    incompleteClassification: !raw && doc.incompleteClassification === true,
     source: 'Steam JSON · 本地导入',
   }
 }

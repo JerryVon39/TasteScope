@@ -92,6 +92,46 @@ def test_http_error_becomes_chinese_steam_error(steam_client):
             steam_client.resolve_vanity_url("x")
 
 
+@pytest.mark.parametrize("field", ["game_count", "total_count"])
+@pytest.mark.parametrize("count", [0, 2, -1, True, 1.5, "1", None])
+def test_count_must_match_steam_list(field, count):
+    with pytest.raises(SteamError):
+        SteamClient._games({field: count, "games": [{"appid": 1}]})
+
+
+def test_steam_count_empty_private_and_conflicting():
+    assert SteamClient._games({"total_count": 0}) == []
+    assert SteamClient._games({}) is None
+    with pytest.raises(SteamError):
+        SteamClient._games({"game_count": 0, "total_count": 1})
+
+
+def test_steam_proxy_overrides_environment_for_api_and_store(monkeypatch, tmp_path):
+    from datiaocha.settings import load_settings
+
+    explicit = "http://127.0.0.1:11001"
+    monkeypatch.setenv("STEAM_PROXY", explicit)
+    monkeypatch.setenv("https_proxy", "http://127.0.0.1:11002")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:11002")
+    monkeypatch.setenv("NO_PROXY", "example.test")
+    monkeypatch.setenv("no_proxy", "example.test")
+    client = SteamClient("test", proxies=load_settings(tmp_path / ".env").proxies)
+    seen = []
+
+    def send(request, **kwargs):
+        seen.append(kwargs["proxies"]["https"])
+        result = requests.Response()
+        result.status_code = 200
+        result._content = b'{"response":{"games":[]}}'
+        return result
+
+    monkeypatch.setattr(client.session, "send", send)
+    with client.session:
+        client.get_owned_games(STEAM_ID)
+        client.get_store_metadata(9999876)
+    assert seen == [explicit, explicit]
+
+
 def test_timeout_becomes_actionable_steam_error(steam_client):
     with responses.RequestsMock(assert_all_requests_are_fired=True) as rs:
         rs.add(responses.GET, VANITY_URL, body=requests.exceptions.Timeout("slow"))

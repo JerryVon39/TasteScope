@@ -126,6 +126,17 @@ def test_summary_and_genres(client, monkeypatch):
 
 
 @responses.activate
+def test_overfull_library_is_partial_without_store_ticket(client):
+    upstream(
+        {"game_count": 0, "games": [{"appid": 1, "playtime_forever": 60}]},
+        {"total_count": 0},
+    )
+    data = client.post(URL, json={"q": UID}).json
+    assert data["games"] is None and data["recent"] == []
+    assert data["warnings"] and data["ticket"] is None
+
+
+@responses.activate
 def test_invisible_vs_empty(client):
     upstream({}, {"total_count": 0})
     data = client.post(URL, json={"q": UID}).json
@@ -186,7 +197,7 @@ def test_missing_key_and_limits(tmp_path):
     assert c.post(URL, json={"q": UID}).status_code == 503
     assert c.post(URL, json={"q": "a" * 9000}).status_code == 413
     assert c.post(URL, json=["x"]).status_code == 400
-    assert c.get("/api/health").json["version"] == "3.0.0"
+    assert c.get("/api/health").json["version"] == "4.0.0"
     assert c.get("/api/health").json["local"] is False
 
 

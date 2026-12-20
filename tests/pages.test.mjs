@@ -1,12 +1,108 @@
 import test from 'node:test'
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 
 import { snapshotJSON, parseSteamJSON, readSteamFile } from '../public/js/steam-file.js'
 
 import { request } from '../pages/runtime.js'
 
 import { steamStats } from '../public/js/stats.js'
+import { analyzeBadges } from '../public/js/achievements.js'
+
+const relay = 'https://tastescope-steam.test.workers.dev'
+async function routedRuntime(t) {
+  const source = readFileSync(new URL('../pages/runtime.js', import.meta.url), 'utf8')
+  globalThis.location = new URL('https://jerryvon39.github.io/TasteScope/')
+  t.after(() => delete globalThis.location)
+  return import(
+    'data:text/javascript;base64,' +
+      Buffer.from(
+        source.replace("const worker = ''", 'const worker = ' + JSON.stringify(relay)) + '\n//' + t.name,
+      ).toString('base64')
+  )
+}
+
+test('cancelling a direct Bangumi request does not invoke the relay', async (t) => {
+  const { request: routedRequest } = await routedRuntime(t)
+  const controller = new AbortController()
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    assert.ok(url.startsWith('https://api.bgm.tv/'))
+    controller.abort()
+    signal.throwIfAborted()
+  })
+  await assert.rejects(routedRequest('bangumi/profile', { q: 'demo' }, controller.signal), {
+    name: 'AbortError',
+  })
+  assert.equal(fetchMock.mock.calls.length, 1)
+})
+
+test('Bangumi 自动线路遇到 503 会尝试备用线路，后续分页沿用备用线路', async (t) => {
+  const { request: routedRequest } = await routedRuntime(t)
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url) => {
+    if (!url.startsWith(relay)) return Response.json({}, { status: 503 })
+    if (url.includes('/collections')) return Response.json({ data: [], total: 0 })
+    return Response.json({ id: 42, username: 'sample' })
+  })
+  const direct = 'https://api.bgm.tv/v0/users/sample'
+  await assert.rejects(routedRequest('bangumi/profile', { q: 'sample', mode: 'direct' }), {
+    status: 503,
+  })
+  const profile = await routedRequest('bangumi/profile', { q: 'sample', mode: 'auto' })
+  assert.equal(profile.route, 'relay')
+  const page = await routedRequest('bangumi/collections', { q: 'sample', offset: 0, mode: 'auto' })
+  assert.equal(page.route, 'relay')
+  assert.deepEqual(
+    fetchMock.mock.calls.map(({ arguments: [url] }) => url),
+    [
+      direct,
+      direct,
+      relay + '/bangumi/users/sample',
+      relay + '/bangumi/users/sample/collections?subject_type=2&limit=50&offset=0',
+    ],
+  )
+})
+
+test('Bangumi 直连接收响应体超时会切换线路，手动直连和主动取消除外', async (t) => {
+  const runtime = await routedRuntime(t)
+  const controller = new AbortController()
+  const lookup = (mode) =>
+    runtime.request('bangumi/profile', { q: 'sample', mode }, controller.signal)
+  let cancel = false
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(url.startsWith(relay) ? 'relay' : 'direct')
+    if (url.startsWith(relay)) return Response.json({ id: 42 })
+    return new Response(new ReadableStream({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode('{'))
+        if (cancel) controller.abort()
+        stream.error(new DOMException('body stalled', 'TimeoutError'))
+      },
+    }))
+  })
+  await assert.rejects(lookup('direct'))
+  assert.equal((await lookup('auto')).route, 'relay')
+  cancel = true
+  await assert.rejects(lookup('direct'), { name: 'AbortError' })
+  assert.deepEqual(calls, ['direct', 'direct', 'relay', 'direct'])
+})
+
+test('Bangumi 自动线路保留 401、403、404 和 429，不转发同一请求', async (t) => {
+  const { request: routedRequest } = await routedRuntime(t)
+  let status
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({}, { status, headers: { 'Retry-After': '17' } }),
+  )
+  for (status of [401, 403, 404, 429]) {
+    await assert.rejects(
+      routedRequest('bangumi/profile', { q: 'sample', mode: 'auto' }),
+      status === 429 ? { status, wait: 17 } : { status },
+    )
+  }
+  assert.equal(fetchMock.mock.calls.length, 4)
+  assert.ok(fetchMock.mock.calls.every(({ arguments: [url] }) => url.startsWith('https://api.bgm.tv/')))
+})
 const raw = {
   response: {
     game_count: 2,
@@ -42,6 +138,15 @@ test('导出仅保留游戏字段，跨版本数据传递不依赖后端', () =>
   assert.deepEqual(imported.games[0].genres, ['解谜'])
   assert.deepEqual(steamStats(imported).metrics, steamStats(data).metrics)
 })
+test('仅游戏 JSON 保留分类不完整标记，不会因重新导入而获得探索者金牌', () => {
+  const games = Array.from({ length: 10 }, (_, i) => ({
+    id: i + 1, title: String(i), minutes: 5, appType: 'game',
+  }))
+  const exported = snapshotJSON({ games, recent: [], incompleteClassification: true })
+  const stats = steamStats(parseSteamJSON(exported))
+  const result = analyzeBadges({ platform: 'steam', stats })
+  assert.equal(result.badges.find((badge) => badge.id === 'explorer').value, null)
+})
 test('原始 Steam 库只能计算可见数据', () => {
   const x = read(raw)
   assert.equal(steamStats(x).metrics[2][1], '—')
@@ -71,6 +176,9 @@ for (const [label, entry] of Object.entries({
   重复应用: { response: { games: [{ appid: 1 }, { appid: 1 }] } },
   无效分钟: { response: { games: [{ appid: 1, playtime_forever: -1 }] } },
   数量冲突: { response: { ...raw.response, game_count: 50 } },
+  数量为空: { response: { ...raw.response, game_count: null } },
+  数量矛盾: { response: { ...raw.response, total_count: 1 } },
+  数量非整数: { response: { ...raw.response, game_count: '2' } },
   危险编号: { response: { games: [{ appid: 'bad' }] } },
   错误标题: { response: { games: [{ appid: 1, name: {} }] } },
   类型错误: {
@@ -136,7 +244,7 @@ test('Bangumi 只访问官方域名且不发送 Cookie 和 Referrer', async (t) 
   assert.equal(url, 'https://api.bgm.tv/v0/users/demo')
   assert.equal(options.credentials, 'omit')
   assert.equal(options.referrerPolicy, 'no-referrer')
-  assert.equal(options.redirect, 'error')
+  assert.equal(options.redirect, 'manual')
 })
 test('读取失败时保留限流等待时间', async (t) => {
   t.mock.method(

@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from flask import request
 
+from .. import __version__
 from ..errors import AppError
 from ..settings import Settings
 from . import _base_app
@@ -50,7 +51,7 @@ def create_public_app(env=None, *, store=None):
         raise RuntimeError("请填写 BANGUMI_DEVELOPER")
     settings = Settings(
         api_key=env.get("STEAM_API_KEY", "").strip(),
-        bangumi_agent=f"{developer}/TasteScope/3.0.0 ({repo or site})",
+        bangumi_agent=f"{developer}/TasteScope/{__version__} ({repo or site})",
     )
     countries = env.get("DATIAOCHA_DATA_REGIONS", "").strip()
     if not countries:

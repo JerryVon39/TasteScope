@@ -23,7 +23,7 @@ test('workerd verifies OpenID and fetches the complete report without following 
           name: config.name,
           compatibilityDate: config.compatibility_date,
           compatibilityFlags: config.compatibility_flags || [],
-          modules: ['index', 'guard', 'service'].map((name) => ({
+          modules: ['index', 'guard', 'service', 'bangumi'].map((name) => ({
             type: 'ESModule',
             path: resolve('worker/' + name + '.mjs'),
           })),
@@ -36,6 +36,17 @@ test('workerd verifies OpenID and fetches the complete report without following 
           outboundService: async (req) => {
             const url = new URL(req.url)
             calls.push(url.hostname)
+            if (url.hostname === 'api.bgm.tv') {
+              assert.equal(req.method, 'GET')
+              assert.equal(req.headers.get('Cookie'), null)
+              assert.equal(req.headers.get('Authorization'), null)
+              assert.match(req.headers.get('User-Agent'), /TasteScope/)
+              if (url.pathname.endsWith('/limited'))
+                return new Response(null, { status: 429, headers: { 'Retry-After': '92' } })
+              if (url.pathname.endsWith('/redirect'))
+                return Response.redirect('https://elsewhere.test/invalid')
+              return Response.json({ id: 42, username: 'demo' })
+            }
             if (req.url === op) {
               if (redirect) return Response.redirect('https://elsewhere.test/invalid', 302)
               const form = new URLSearchParams(await req.text())
@@ -107,4 +118,29 @@ test('workerd verifies OpenID and fetches the complete report without following 
   assert.equal(failed.hash, '#steam-failed')
   assert.equal(failed.searchParams.get('auth_error'), 'provider-302')
   assert.ok(!calls.includes('elsewhere.test'))
+
+  const bgm = (path, init = {}) =>
+    mf.dispatchFetch(root + '/bangumi/' + path, {
+      headers: { Origin: new URL(site).origin, Cookie: 'private', Authorization: 'private' },
+      ...init,
+    })
+  const template = await bgm('users/demo')
+  assert.equal(template.status, 200)
+  assert.equal(template.headers.get('Access-Control-Allow-Origin'), new URL(site).origin)
+  assert.deepEqual(await template.json(), { id: 42, username: 'demo' })
+  const limited = await bgm('users/limited')
+  assert.equal(limited.status, 429)
+  assert.equal(limited.headers.get('Retry-After'), '92')
+  assert.equal((await bgm('users/redirect')).status, 502)
+  assert.ok(!calls.includes('elsewhere.test'))
+  const called = calls.length
+  for (const path of [
+    'users/abc?url=https://elsewhere.test',
+    'search/subject',
+    'users/demo/collections?subject_type=2&limit=50&offset=50000',
+  ])
+    assert.equal((await bgm(path)).status, 400)
+  assert.equal((await bgm('users/demo', { method: 'POST' })).status, 405)
+  assert.equal((await bgm('users/demo', { headers: { Origin: 'https://elsewhere.test' } })).status, 403)
+  assert.equal(calls.length, called)
 })

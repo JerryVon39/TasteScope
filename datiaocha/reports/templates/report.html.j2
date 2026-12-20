@@ -1,10 +1,16 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ model.name }} · TasteScope · 大调查</title><style>{{ css | safe }}</style></head>
 <body class="{{ platform }}"><main>
 <header><strong>TasteScope · 大调查 / {{ platform }}</strong><h1>{{ model.name }}</h1><p>{{ model.caption }}</p></header>
+{% for chart in model.charts %}
+<section class="chart-figure"><h2>{{ chart.title }}</h2><p>{{ chart.note }}</p>
+<img src="{{ chart.image }}" alt="{{ chart.title }}">
+<details><summary>图表数据</summary><ol>{% for row in chart.rows %}<li>{{ row | join(' · ') }}</li>{% endfor %}</ol></details>
+</section>
+{% endfor %}
 {% for block in model.sections %}
 <section><h2>{{ block.title }}</h2><p>{{ block.note }}</p>
 {% for label,value,detail in block.rows %}

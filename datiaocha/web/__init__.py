@@ -99,7 +99,7 @@ def _base_app(settings: Settings, *, local: bool, public: bool):
                 "X-Frame-Options": "DENY",
                 "Referrer-Policy": "no-referrer",
                 "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
-                "Content-Security-Policy": "default-src 'self'; img-src 'self' data: https://lain.bgm.tv https://lain.bangumi.lol https://avatars.steamstatic.com https://avatars.fastly.steamstatic.com https://avatars.akamai.steamstatic.com; style-src 'self' 'unsafe-inline'; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+                "Content-Security-Policy": "default-src 'self'; img-src 'self' data: https://lain.bgm.tv https://lain.bangumi.lol https://avatars.steamstatic.com https://avatars.fastly.steamstatic.com https://avatars.akamai.steamstatic.com https://shared.fastly.steamstatic.com https://shared.akamai.steamstatic.com https://shared.cloudflare.steamstatic.com https://cdn.akamai.steamstatic.com https://cdn.cloudflare.steamstatic.com; style-src 'self' 'unsafe-inline'; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
             }
         )
         if public and not response.is_streamed and (response.content_length or 0) > 4_200_000:

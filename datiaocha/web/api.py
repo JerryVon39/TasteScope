@@ -98,12 +98,12 @@ def genres():
     client = steam()
     with client.session:
         shared = current_app.extensions.get("shared")
-        result = (
-            shared.genres(appid, client.get_game_genres)
+        metadata = (
+            shared.store_metadata(appid, client.get_store_metadata)
             if shared
-            else client.get_game_genres(appid)
+            else client.get_store_metadata(appid)
         )
-        return {"ok": True, "genres": result}
+        return {"ok": True, **metadata}
 
 
 @bp.post("/bangumi/<action>")
@@ -111,8 +111,12 @@ def bangumi(action):
     if action not in {"profile", "collections", "subject"}:
         raise AppError("资源不存在", 404)
     q = query()
-    client = BangumiClient(settings().bangumi_mirror, settings().bangumi_agent)
-    if current_app.extensions.get("shared"):
+    config = settings()
+    hosted = current_app.extensions.get("shared")
+    client = BangumiClient(
+        config.bangumi_mirror, config.bangumi_agent, proxy="" if hosted else config.bangumi_proxy
+    )
+    if hosted:
         client.session.trust_env = False
     with client.session:
         if action == "profile":

@@ -11,10 +11,13 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from . import __version__
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 3456
 DEFAULT_TIMEOUT = 30
+DEFAULT_BANGUMI_AGENT = f"local/TasteScope/{__version__}"
 
 
 def _env_int(name: str, default: int) -> int:
@@ -53,7 +56,8 @@ class Settings:
     output_dir: Path = BASE_DIR / "output"
     autosave_reports: bool = False
     bangumi_mirror: bool = False
-    bangumi_agent: str = "local/TasteScope/3.0.0"
+    bangumi_agent: str = DEFAULT_BANGUMI_AGENT
+    bangumi_proxy: str = ""
 
     @property
     def has_api_key(self) -> bool:
@@ -83,7 +87,8 @@ def load_settings(env_file: Path | str | None = None) -> Settings:
         proxies=_build_proxies(),
         timeout=max(1, min(30, _env_int("STEAM_TIMEOUT", DEFAULT_TIMEOUT))),
         host=DEFAULT_HOST,
-        bangumi_agent=os.getenv("BANGUMI_USER_AGENT", "local/TasteScope/3.0.0"),
+        bangumi_agent=os.getenv("BANGUMI_USER_AGENT", DEFAULT_BANGUMI_AGENT),
+        bangumi_proxy=os.getenv("BANGUMI_PROXY", "").strip(),
         bangumi_mirror=_env_bool("BANGUMI_MIRROR", False),
         port=max(1, min(65535, _env_int("DATIAOCHA_PORT", DEFAULT_PORT))),
         output_dir=output_dir,

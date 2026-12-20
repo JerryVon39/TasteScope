@@ -1,13 +1,29 @@
 """测试静态站实际生成物与 /TasteScope/ 子目录，无真实网络依赖。"""
 
 import json
+import sys
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Thread
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 import yaml
 from playwright.sync_api import expect
+from tools import build_pages
 from tools.build_pages import ASSETS, build
+
+
+def is_cover_request(request):
+    return request.resource_type == "image" and urlparse(request.url).hostname in {
+        "lain.bgm.tv",
+        "lain.bangumi.lol",
+        "shared.fastly.steamstatic.com",
+        "shared.akamai.steamstatic.com",
+        "shared.cloudflare.steamstatic.com",
+        "cdn.akamai.steamstatic.com",
+        "cdn.cloudflare.steamstatic.com",
+    }
 
 
 @pytest.fixture
@@ -24,6 +40,8 @@ def static_page(browser, pages_site):
         parsed = urlparse(url)
         if url.startswith(pages_site) and r.request.method == "GET":
             return r.continue_()
+        if is_cover_request(r.request):
+            return r.abort()
         if parsed.netloc != "api.bgm.tv" or r.request.method != "GET":
             errors.append("unexpected request " + url)
             return r.abort()
@@ -94,6 +112,83 @@ def test_pages_safety(tmp_path):
     assert workflow["jobs"]["build"]["steps"][-1]["with"]["path"] == "dist/pages"
 
 
+def test_windows_preview_launcher_keeps_fixed_port(monkeypatch, capsys):
+    launcher = (Path(__file__).parents[1] / "start-pages.bat").read_text(encoding="utf8")
+    command = next(line.split() for line in launcher.splitlines() if "build_pages.py" in line)
+    monkeypatch.setattr(sys, "argv", command[2:])
+    files = {}
+    monkeypatch.setattr(build_pages, "build", lambda _dest: files)
+    ports = []
+
+    def busy(_files, port):
+        ports.append(port)
+        raise OSError("address already in use")
+
+    monkeypatch.setattr(build_pages, "preview_server", busy)
+    with pytest.raises(SystemExit, match="1"):
+        build_pages.main()
+    assert ports == [3457]
+    assert "127.0.0.1:3457" in capsys.readouterr().err
+
+
+@pytest.mark.e2e
+def test_static_history_survives_preview_restart(browser):
+    files = build_pages.site_files()
+
+    @contextmanager
+    def preview(port=0):
+        with build_pages.preview_server(files, port) as server:
+            thread = Thread(
+                target=server.serve_forever, daemon=True, kwargs={"poll_interval": 0.05}
+            )
+            thread.start()
+            try:
+                yield server.server_port
+            finally:
+                server.shutdown()
+                thread.join(3)
+
+    archive = {
+        "format": "tastescope-history",
+        "version": 1,
+        "snapshots": [
+            {
+                "id": "10000000-0000-0000-0000-000000000000",
+                "version": 1,
+                "platform": "bangumi",
+                "account": "123",
+                "name": "重启后的历史",
+                "recordedAt": "2026-05-01T03:00:00Z",
+                "partial": False,
+                "scope": 2,
+                "items": [],
+            }
+        ],
+    }
+    with browser.new_context() as context:
+        context.route("https://**/*", lambda route: route.abort())
+        page = context.new_page()
+        with preview() as port:
+            origin = f"http://127.0.0.1:{port}{build_pages.PREFIX}"
+            page.goto(origin)
+            page.click("#openHistory")
+            page.check("#historyEnabled")
+            page.set_input_files(
+                "#historyFile",
+                {
+                    "name": "history.json",
+                    "mimeType": "application/json",
+                    "buffer": json.dumps(archive).encode(),
+                },
+            )
+            expect(page.locator("#historyStatus")).to_contain_text("已导入 1 份")
+        with preview(port):
+            page.goto(origin)
+            page.click("#openHistory")
+            expect(page.locator("#historyEnabled")).to_be_checked()
+            expect(page.locator("#historyDetail")).to_contain_text("重启后的历史")
+
+
 @pytest.mark.e2e
 def test_pages_bangumi(static_page):
     p, calls = static_page
@@ -119,12 +214,53 @@ def test_pages_bangumi(static_page):
 
 
 @pytest.mark.e2e
-def test_pages_retry(static_page):
+@pytest.mark.parametrize("probe", [None, 200, 429, 502])
+def test_pages_retry(static_page, probe):
     p, calls = static_page
     p.fill("#q", "retry")
     p.press("#q", "Enter")
     expect(p.locator("#retry")).to_be_visible()
     expect(p.locator(".badge")).to_have_text("部分数据")
+    if probe:
+        p.route(
+            "**/users/hoshinagi",
+            lambda r: r.fulfill(
+                status=probe,
+                json={"id": 42},
+                headers={
+                    "Access-Control-Allow-Origin": "*",
+                    "Access-Control-Expose-Headers": "Retry-After",
+                    "Retry-After": "1",
+                },
+            ),
+        )
+        p.click("#bangumiProbe")
+        if probe == 429:
+            expect(p.locator("#retry")).to_be_disabled()
+            expect(p.locator("#bangumiRouteStatus")).to_contain_text("频繁")
+        expect(p.locator("#bangumiProbe")).to_be_enabled()
+        expect(p.locator("#retry")).to_be_visible()
+    p.click("#retry")
+    expect(p.locator(".badge")).to_have_text("调查报告")
+    assert len(calls) == 22 and calls[2] == calls[3]
+
+
+@pytest.mark.e2e
+def test_switch_while_probing_keeps_collection_retry(static_page):
+    p, calls = static_page
+    p.fill("#q", "retry")
+    p.press("#q", "Enter")
+    expect(p.locator("#retry")).to_be_visible()
+    pending = []
+    p.route("**/users/hoshinagi", lambda route: pending.append(route))
+    with p.expect_request("**/users/hoshinagi"):
+        p.click("#bangumiProbe")
+    expect(p.locator("#bangumiProbe")).to_be_disabled()
+    p.click("#steam")
+    pending[0].fulfill(status=502, json={}, headers={"Access-Control-Allow-Origin": "*"})
+    p.click("#bangumi")
+    expect(p.locator("#bangumiProbe")).to_be_enabled()
+    expect(p.locator("#bangumiRouteStatus")).not_to_contain_text("正在检测")
     p.click("#retry")
     expect(p.locator(".badge")).to_have_text("调查报告")
     assert len(calls) == 22 and calls[2] == calls[3]
@@ -207,7 +343,8 @@ def test_drop_and_example(static_page):
 
 
 @pytest.mark.e2e
-def test_steam_worker_redirect_and_logout(browser, pages_site):
+@pytest.mark.parametrize("logout_status", [200, 502])
+def test_steam_worker_redirect_and_logout(browser, pages_site, logout_status):
     import base64
     import hashlib
 
@@ -236,6 +373,8 @@ def test_steam_worker_redirect_and_logout(browser, pages_site):
             name = urlparse(req.url).path.removeprefix("/TasteScope/") or "index.html"
             kind = "text/javascript" if name.endswith(".js") else guess_type(name)[0]
             return route.fulfill(body=files[name], content_type=kind + "; charset=utf-8")
+        if is_cover_request(req):
+            return route.abort()
         assert req.url.startswith(worker + "/")
         parsed = urlparse(req.url)
         headers = {
@@ -255,6 +394,7 @@ def test_steam_worker_redirect_and_logout(browser, pages_site):
         assert req.method == "POST"
         assert "cookie" not in req.headers
         if parsed.path == "/exchange":
+            assert "authorization" not in req.headers
             body = req.post_data_json
             assert body["code"] == "test-code"
             assert (
@@ -281,6 +421,8 @@ def test_steam_worker_redirect_and_logout(browser, pages_site):
                 result = {"genres": ["解谜"]}
             else:
                 assert parsed.path == "/logout"
+                if logout_status != 200:
+                    return route.fulfill(status=logout_status, json={"ok": False}, headers=headers)
                 result = {}
         route.fulfill(json={"ok": True, **result}, headers=headers)
 
@@ -297,8 +439,15 @@ def test_steam_worker_redirect_and_logout(browser, pages_site):
     expect(page.locator(".panels")).to_contain_text("解谜")
     page.click("#logout")
     expect(page.locator("#identityAction")).to_contain_text("通过 Steam 登录")
+    expect(page.locator("#logout")).to_be_hidden()
+    if logout_status != 200:
+        expect(page.locator("#message")).to_contain_text("未能确认服务端撤销")
     expect(page.locator(".identity")).not_to_contain_text("Worker Test")
     assert calls == ["/start", "/exchange", "/summary", "/genres", "/logout"]
+    if logout_status != 200:
+        page.click("#identityAction")
+        expect(page.locator("#identityAction")).to_contain_text("生成我的报告")
+        assert calls[-2:] == ["/start", "/exchange"]
     assert not errors
     context.close()
 
@@ -313,6 +462,91 @@ def test_rejects_untrusted_worker_origin():
     ]:
         with pytest.raises(ValueError):
             site_files(url)
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("direct_failure", ["timeout", "service-unavailable"])
+def test_bangumi_connection_modes(browser, direct_failure):
+    from tools.build_pages import site_files
+
+    base = "https://jerryvon39.github.io/TasteScope/"
+    origin = "https://jerryvon39.github.io"
+    relay = "https://tastescope-steam.jerryvon39.workers.dev"
+    assets = site_files(relay)
+    calls = []
+
+    with browser.new_context() as context:
+        page = context.new_page()
+
+        def respond(route):
+            url = urlparse(route.request.url)
+            if route.request.url.startswith(base):
+                name = url.path.removeprefix("/TasteScope/") or "index.html"
+                mime = (
+                    "text/javascript"
+                    if name.endswith(".js")
+                    else "text/css"
+                    if name.endswith(".css")
+                    else "text/html"
+                )
+                return route.fulfill(body=assets[name], content_type=mime + "; charset=utf-8")
+            if is_cover_request(route.request):
+                return route.abort()
+            direct = url.hostname == "api.bgm.tv"
+            assert direct or route.request.url.startswith(relay + "/bangumi/")
+            assert route.request.method == "GET"
+            calls.append((direct, url.path))
+            headers = {
+                "Access-Control-Allow-Origin": origin,
+                "Access-Control-Expose-Headers": "Retry-After",
+            }
+            if direct and url.path.endswith("/rate"):
+                return route.fulfill(status=429, headers={**headers, "Retry-After": "60"})
+            if direct and url.path.endswith("/denied"):
+                return route.fulfill(status=403, headers=headers)
+            if direct and url.path.endswith("/sample"):
+                if direct_failure == "timeout":
+                    return route.abort("timedout")
+                return route.fulfill(status=503, headers=headers)
+            data = (
+                {"data": [], "total": 0}
+                if url.path.endswith("/collections")
+                else {"id": 42, "nickname": "Bangumi test", "username": "sample"}
+            )
+            return route.fulfill(json=data, headers=headers)
+
+        def query(name):
+            page.fill("#q", name)
+            page.press("#q", "Enter")
+
+        context.route("**/*", respond)
+        page.goto(base + "#bangumi")
+        query("denied")
+        expect(page.locator("#message")).to_contain_text("拒绝")
+        assert calls == [(True, "/v0/users/denied")]
+        query("rate")
+        expect(page.locator("#retry")).to_contain_text("等待")
+        assert calls[-1] == (True, "/v0/users/rate") and len(calls) == 2
+
+        page.reload()
+        query("sample")
+        expect(page.locator(".identity")).to_contain_text("Bangumi test")
+        expect(page.locator("#bangumiRouteStatus")).to_contain_text("Cloudflare 转发")
+        expect(page.locator("#submit")).to_be_enabled()
+        assert calls[2:] == [
+            (True, "/v0/users/sample"),
+            (False, "/bangumi/users/sample"),
+            (False, "/bangumi/users/sample/collections"),
+        ]
+
+        page.select_option("#bangumiRoute", "direct")
+        page.click("#bangumiProbe")
+        expect(page.locator("#message")).to_contain_text("连接正常 · 官方直连")
+        assert calls[-1] == (True, "/v0/users/hoshinagi")
+        page.select_option("#bangumiRoute", "relay")
+        page.click("#bangumiProbe")
+        expect(page.locator("#message")).to_contain_text("连接正常 · Cloudflare 转发")
+        assert calls[-1] == (False, "/bangumi/users/hoshinagi")
 
 
 @pytest.mark.e2e
@@ -336,6 +570,8 @@ def test_login_messages(browser, fragment, notice):
         page = context.new_page()
 
         def handle(route):
+            if is_cover_request(route.request):
+                return route.abort()
             path = urlparse(route.request.url).path.removeprefix("/TasteScope/") or "index.html"
             mime = (
                 "text/javascript"

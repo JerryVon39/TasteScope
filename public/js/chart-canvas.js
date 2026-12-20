@@ -1,3 +1,4 @@
+import { requestCover } from './runtime.js'
 import { num, percent } from './stats.js'
 
 const width = 880
@@ -71,10 +72,10 @@ function dot(ctx, x, y, radius, color) {
 
 function cover(ctx, image, x, y, w, h) {
   if (!image) return
-  const ratio = Math.max(w / image.naturalWidth, h / image.naturalHeight)
+  const ratio = Math.max(w / image.width, h / image.height)
   const sw = w / ratio
   const sh = h / ratio
-  ctx.drawImage(image, (image.naturalWidth - sw) / 2, (image.naturalHeight - sh) / 2, sw, sh, x, y, w, h)
+  ctx.drawImage(image, (image.width - sw) / 2, (image.height - sh) / 2, sw, sh, x, y, w, h)
 }
 
 function map(spec, images) {
@@ -290,14 +291,13 @@ export function drawChart(spec, images = new Map()) {
   return quantitative(spec)
 }
 
-export function loadCover(source, signal) {
-  return new Promise((resolve) => {
-    let url
-    try {
-      url = new URL(source)
-    } catch {
-      return resolve(null)
-    }
+// Only send a public Bangumi cover key. Account data and URL parameters stay in the browser.
+const coverPath = /^\/pic\/cover\/[lcmsg]\/([a-f0-9]{2}\/[a-f0-9]{2}\/[1-9]\d{0,9}(?:_[A-Za-z0-9]{1,32})?\.jpg)$/
+
+export async function loadCover(source, signal) {
+  let url
+  try {
+    url = new URL(source)
     if (
       url.protocol !== 'https:' ||
       url.port ||
@@ -306,7 +306,27 @@ export function loadCover(source, signal) {
       !photoHosts.has(url.hostname) ||
       signal.aborted
     )
-      return resolve(null)
+      return null
+    if (url.hostname === 'lain.bgm.tv' || url.hostname === 'lain.bangumi.lol') {
+      const key = coverPath.exec(url.pathname)?.[1]
+      if (key) {
+        const res = await requestCover(key, signal)
+        if (res) {
+          if (!res.ok) return null
+          const blob = await res.blob()
+          if (!['image/jpeg', 'image/png', 'image/webp'].includes(blob.type)) return null
+          const image = await createImageBitmap(blob)
+          if (!signal.aborted) return image
+          image.close()
+          return null
+        }
+      }
+    }
+  } catch {
+    return null
+  }
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve(null)
     const image = new Image()
     image.crossOrigin = 'anonymous'
     image.referrerPolicy = 'no-referrer'
@@ -320,7 +340,7 @@ export function loadCover(source, signal) {
       image.removeAttribute('src')
     }
     signal.addEventListener('abort', abort, { once: true })
-    image.onload = () => finish(image.naturalWidth && image.naturalHeight ? image : null)
+    image.onload = () => finish(image.width && image.height ? image : null)
     image.onerror = () => finish(null)
     image.src = url.href
   })
@@ -334,7 +354,7 @@ export async function prepareCharts(specifications, { covers = false, signal } =
         (spec.tiles || spec.cards || []).map((entry) => entry.image).filter(Boolean),
       ),
     )
-    const wait = AbortSignal.timeout(3600)
+    const wait = AbortSignal.timeout(8000)
     const deadline = signal ? AbortSignal.any([signal, wait]) : wait
     await Promise.all(
       [...sources].map(async (source) => {

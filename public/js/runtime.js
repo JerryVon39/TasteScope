@@ -1,5 +1,16 @@
 // Python 本地及托管版本专用接口。
 export const pages = false
+export function requestCover(key, signal) {
+  return fetch('/api/v3/bangumi/cover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ q: key }),
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    redirect: 'error',
+    signal,
+  })
+}
 export async function health() {
   const res = await fetch('/api/health', { signal: AbortSignal.timeout(5000) })
   if (!res.ok) throw Error()

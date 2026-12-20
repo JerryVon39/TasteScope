@@ -13,7 +13,9 @@
 
 ## Bangumi 备用线路
 
-正式网页可通过 Worker 查询 `/bangumi/users/<用户名>`、动画收藏分页和 `/bangumi/subjects/<编号>`。只收 GET 请求，校验站点来源、路径和分页参数，上游地址固定为 api.bgm.tv。转发不携带 Cookie、Steam 凭证或访问者提供的请求头，不跟随跳转。限流在现有 Durable Object 中单独计数，每来源每分钟 90 次，全站每分钟 300 次。官方接口的 429 会保留等待提示。Cloudflare 或官方接口不可达时，页面会显示失败并允许稍后重试。
+正式网页可通过 Worker 查询 `/bangumi/users/<用户名>`、动画收藏分页和 `/bangumi/subjects/<编号>`。查询接口只收 GET 请求，校验站点来源、路径和分页参数，上游地址固定为 api.bgm.tv。转发不携带 Cookie、Steam 凭证或访问者提供的请求头，不跟随跳转。限流在现有 Durable Object 中单独计数，每来源每分钟 90 次，全站每分钟 300 次。官方接口的 429 会保留等待提示。Cloudflare 或官方接口不可达时，页面会显示失败并允许稍后重试。
+
+启用图片导出后，浏览器通过 `/bangumi/cover/{分片}/{分片}/{文件名}` 获取公开封面。Worker 只从 `https://lain.bgm.tv/pic/cover/c/` 读取标准尺寸图片，沿用上述来源检查和限流。拒绝重定向、非图片响应和超过 1 MiB 的图片。请求不含账号、登录信息或海报内容。
 
 ## 服务端配置
 

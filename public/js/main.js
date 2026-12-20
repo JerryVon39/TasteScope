@@ -709,7 +709,7 @@ const ready = health()
     const browserStorage =
       '浏览器按站点保存主题偏好和你主动保存的历史快照。可在「历史快照」中导出或清理记录。'
     $('privacy').textContent =
-      `头像与封面由平台图片服务器加载。查询账号将发送至对应平台${info.mirror ? '，Bangumi 使用 api.bangumi.lol 镜像' : ''}。${browserStorage}${info.autosave ? 'Steam 查询会在本机自动保存摘要。' : '报告仅在你选择下载或保存时写入文件。'}`
+      `页面图片来自平台，嵌入报告或海报的 Bangumi 封面由本机服务读取。查询账号将发送至对应平台${info.mirror ? '，Bangumi 使用 api.bangumi.lol 镜像' : ''}。${browserStorage}${info.autosave ? 'Steam 查询会在本机自动保存摘要。' : '报告仅在你选择下载或保存时写入文件。'}`
     if (pages) {
       $('mode').textContent = '静态版 · GitHub Pages'
       $('steamGuide').textContent =
@@ -730,7 +730,7 @@ const ready = health()
         $('privacy').textContent =
           'Steam 在线查询经 Cloudflare Workers。JSON 在浏览器本地解析。Bangumi 可直连官方接口，也可经 Cloudflare 转发查询参数。'
         $('processing').textContent =
-          $('privacy').textContent + ' 登录会跳转 Steam 官方页面，站点不收集密码。头像和封面来自各平台。'
+          $('privacy').textContent + ' 登录会跳转 Steam 官方页面，站点不收集密码。页面图片来自各平台。启用封面后，嵌入报告或海报的 Bangumi 封面由 Cloudflare 转发，仅发送公开封面路径。'
         $('retention').textContent =
           browserStorage +
           '临时验证串保存在标签页，登录凭证只保存在当前页面内存。Cloudflare 处理登录和请求，保存限流摘要、一次性验证与会话标记，过期后定期清理。会话最长 1 小时，汇总配额最长 25 小时，公开游戏类型缓存 7 天。个人查询结果不写入服务端数据库。公开示例为经本人授权的固定快照，随仓库发布。'
@@ -746,7 +746,7 @@ const ready = health()
         : 'Steam 在线查询暂未开放。'
       $('privacy').textContent = '服务器只转发查询和整理数据。报告在浏览器生成，不上传到服务器。'
       $('processing').textContent =
-        '登录由 Steam OpenID 完成。浏览器使用安全 Cookie 保存签名后的 SteamID 和会话标识，最长一小时，退出后服务端凭证失效。我们不收集 Steam 密码。输入的 Bangumi 查询信息会发送至官方 API。头像和封面由平台直接提供，平台会收到访问请求。'
+        '登录由 Steam OpenID 完成。浏览器使用安全 Cookie 保存签名后的 SteamID 和会话标识，最长一小时，退出后服务端凭证失效。我们不收集 Steam 密码。输入的 Bangumi 查询信息会发送至官方 API。页面图片来自平台，嵌入报告或海报的 Bangumi 封面由本站服务端读取。'
       $('retention').textContent =
         browserStorage +
         '报告在浏览器中生成。共享存储保留来源与账号的带密钥摘要用于限流（通常 60 秒）、登录验证标记（最长一小时）、全站调用计数（24 小时）及公开游戏类型（最多 7 天）。托管服务可能按其日志策略记录访问 IP、请求地址和登录回调中的账号标识。'

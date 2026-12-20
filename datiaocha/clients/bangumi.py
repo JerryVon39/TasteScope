@@ -10,6 +10,8 @@ from .http import build_session, retry_after
 from .validation import integer, invalid, mapping, score, text
 
 PAGE_SIZE = 50
+COVER_LIMIT = 1024 * 1024
+COVER_KEY = re.compile(r"[a-f0-9]{2}/[a-f0-9]{2}/[1-9][0-9]{0,9}(?:_[A-Za-z0-9]{1,32})?\.jpg")
 
 
 def user_id(value):
@@ -51,6 +53,34 @@ class BangumiClient:
             return data
         except (requests.RequestException, ValueError):
             raise AppError("无法读取 Bangumi 数据，请检查网络或稍后继续。", 502) from None
+
+    def cover(self, key):
+        if not COVER_KEY.fullmatch(key):
+            raise AppError("封面编号无效")
+        try:
+            with self.session.get(
+                "https://lain.bgm.tv/pic/cover/c/" + key,
+                headers={"Accept": "image/jpeg,image/png,image/webp"},
+                proxies=self.proxies,
+                stream=True,
+                timeout=(3, 5),
+                allow_redirects=False,
+            ) as res:
+                if res.status_code == 429:
+                    raise AppError("封面请求过于频繁", 429, retry_after=retry_after(res))
+                mime = res.headers.get("Content-Type", "").split(";")[0].strip().lower()
+                if res.status_code != 200 or mime not in {"image/jpeg", "image/png", "image/webp"}:
+                    raise AppError("封面不可用", 404 if res.status_code == 404 else 502)
+                content = bytearray()
+                for chunk in res.iter_content(65536):
+                    if len(content) + len(chunk) > COVER_LIMIT:
+                        raise AppError("封面过大", 502)
+                    content.extend(chunk)
+                if not content:
+                    raise AppError("封面不可用", 502)
+                return bytes(content), mime
+        except requests.RequestException:
+            raise AppError("封面不可用", 502) from None
 
     def profile(self, q):
         user = self.get("users/" + user_id(q))

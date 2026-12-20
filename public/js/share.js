@@ -36,6 +36,7 @@ function makeSource(state) {
       title: item.title,
       detail,
       image:
+        item.poster ||
         item.cover ||
         data.posterCovers?.[item.id] ||
         (steam
@@ -216,12 +217,14 @@ export function openShare(available, current = null) {
       const missing = sourcesToLoad.filter((source) => !images.has(source))
       if (missing.length) {
         const controller = new AbortController()
-        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3600)])
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])
         pending = controller
         Promise.all(missing.map(async (source) => [source, await loadCover(source, signal)])).then(
           (loaded) => {
             if (pending !== controller || controller.signal.aborted || !dialog.open) return
-            for (const [source, image] of loaded) images.set(source, image)
+            for (const [source, image] of loaded) {
+              if (image) images.set(source, image)
+            }
             pending = null
             paint()
             downloadButton.disabled = saving
@@ -235,7 +238,7 @@ export function openShare(available, current = null) {
     canvas.hidden = !reports.length
     $('shareEmpty').hidden = Boolean(reports.length)
     downloadButton.disabled = !reports.length || !!pending
-    const missingImage = sourcesToLoad.some((source) => images.has(source) && !images.get(source))
+    const missingImage = sourcesToLoad.some((source) => !images.has(source))
     notice.textContent = pending
       ? '正在读取选中的图片…'
       : missingImage
@@ -313,6 +316,8 @@ export function openShare(available, current = null) {
   dialog.onclose = () => {
     drawing++
     pending?.abort()
+    for (const image of images.values()) image.close?.()
+    images.clear()
     for (const platform of platforms) $('share-' + platform).onchange = null
     for (const id of [
       'shareSize',

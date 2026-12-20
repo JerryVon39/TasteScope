@@ -544,6 +544,7 @@ def test_history_comparison_calendar_and_legacy_archives(page):
 
 def test_share_card_manual_merge_and_actual_png_sizes(page):
     page.route("https://**/*", lambda route: route.abort())
+    page.route("**/api/v3/bangumi/cover", lambda route: route.fulfill(status=502))
     page.click("#bangumi")
     page.click("#openShareCard")
     expect(page.locator("#share-steam")).not_to_be_checked()

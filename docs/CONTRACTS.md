@@ -35,6 +35,7 @@ py -3.14 -m venv .venv
 | /api/v3/steam/genres | ticket、id | 仅对签名范围内的单个游戏返回类型 |
 | /api/v3/bangumi/profile | q | 资料、规范用户名和数据来源 |
 | /api/v3/bangumi/collections | q、offset | total 与 items，按规范用户名读取 |
+| /api/v3/bangumi/cover | q 为公开封面的相对路径标识 | 成功返回 JPEG、PNG 或 WebP 图片，最大 1 MiB |
 | /api/v3/bangumi/subject | q | 单个条目摘要与标签 |
 | /api/v3/local/save | platform、id、report | 本地生成的文件名及相对路径 |
 

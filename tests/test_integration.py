@@ -5,11 +5,48 @@ from datiaocha.settings import Settings
 
 ROOT = "https://api.bgm.tv/v0/"
 API = "/api/v3/bangumi/"
+COVER = "1e/41/294135_OGgCz.jpg"
+COVER_URL = "https://lain.bgm.tv/pic/cover/c/" + COVER
 
 
 @pytest.fixture
 def client():
     return create_app(Settings()).test_client()
+
+
+@responses.activate
+def test_cover_only_fetches_public_common_image(client):
+    responses.add(responses.GET, COVER_URL, body=b"jpeg", content_type="image/jpeg")
+    response = client.post(API + "cover", json={"q": COVER})
+    assert response.status_code == 200 and response.data == b"jpeg"
+    assert response.mimetype == "image/jpeg"
+    assert "Cookie" not in responses.calls[0].request.headers
+    for key in (COVER_URL, COVER + "?x=1", "1e/41/2.svg", "1e/41/2%2F3.jpg"):
+        assert client.post(API + "cover", json={"q": key}).status_code == 400
+    assert len(responses.calls) == 1
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("code", "mime", "size", "expected"),
+    [
+        (302, "image/jpeg", 1, 502),
+        (200, "text/html", 2, 502),
+        (200, "image/jpeg", 1048577, 502),
+        (429, "text/plain", 1, 429),
+    ],
+)
+def test_cover_rejects_invalid_responses(client, code, mime, size, expected):
+    responses.add(
+        responses.GET,
+        COVER_URL,
+        body=b"x" * size,
+        status=code,
+        content_type=mime,
+        headers={"Location": "https://example.org/"},
+    )
+    assert client.post(API + "cover", json={"q": COVER}).status_code == expected
+    assert len(responses.calls) == 1
 
 
 @responses.activate

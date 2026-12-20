@@ -36,6 +36,21 @@ test('workerd verifies OpenID and fetches the complete report without following 
           outboundService: async (req) => {
             const url = new URL(req.url)
             calls.push(url.hostname)
+            if (url.hostname === 'lain.bgm.tv') {
+              assert.equal(req.method, 'GET')
+              assert.equal(req.headers.get('Cookie'), null)
+              assert.equal(req.headers.get('Authorization'), null)
+              assert.equal(url.search, '')
+              assert.match(url.pathname, /^\/pic\/cover\/c\/1e\/41\//)
+              if (url.pathname.endsWith('2.jpg')) return Response.redirect('https://elsewhere.test/')
+              if (url.pathname.endsWith('3.jpg')) return Response.json({})
+              if (url.pathname.endsWith('4.jpg'))
+                return new Response(new Uint8Array(1048577), { headers: { 'Content-Type': 'image/jpeg' } })
+              assert.equal(url.pathname, '/pic/cover/c/1e/41/294135_OGgCz.jpg')
+              return new Response(new Uint8Array([255, 216, 255, 217]), {
+                headers: { 'Content-Type': 'image/jpeg', 'Set-Cookie': 'ignored=1' },
+              })
+            }
             if (url.hostname === 'api.bgm.tv') {
               assert.equal(req.method, 'GET')
               assert.equal(req.headers.get('Cookie'), null)
@@ -125,6 +140,13 @@ test('workerd verifies OpenID and fetches the complete report without following 
       ...init,
     })
   const template = await bgm('users/demo')
+  const cover = await bgm('cover/1e/41/294135_OGgCz.jpg')
+  assert.equal(cover.status, 200)
+  assert.equal(cover.headers.get('Content-Type'), 'image/jpeg')
+  assert.equal(cover.headers.get('Set-Cookie'), null)
+  assert.equal(cover.headers.get('Access-Control-Allow-Origin'), new URL(site).origin)
+  assert.deepEqual([...new Uint8Array(await cover.arrayBuffer())], [255, 216, 255, 217])
+  for (const id of [2, 3, 4]) assert.equal((await bgm('cover/1e/41/' + id + '.jpg')).status, 502)
   assert.equal(template.status, 200)
   assert.equal(template.headers.get('Access-Control-Allow-Origin'), new URL(site).origin)
   assert.deepEqual(await template.json(), { id: 42, username: 'demo' })
@@ -135,6 +157,9 @@ test('workerd verifies OpenID and fetches the complete report without following 
   assert.ok(!calls.includes('elsewhere.test'))
   const called = calls.length
   for (const path of [
+    'cover/1e/41/1.jpg?url=https://elsewhere.test',
+    'cover/1e/41/1.svg',
+    'cover/1e/41/1%2F2.jpg',
     'users/abc?url=https://elsewhere.test',
     'search/subject',
     'users/demo/collections?subject_type=2&limit=50&offset=50000',

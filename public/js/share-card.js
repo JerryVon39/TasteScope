@@ -79,10 +79,10 @@ function text(ctx, value, x, y, size, color, limit, weight = 500) {
 }
 
 function picture(ctx, image, x, y, w, h) {
-  const ratio = Math.max(w / image.naturalWidth, h / image.naturalHeight)
+  const ratio = Math.max(w / image.width, h / image.height)
   const sw = w / ratio
   const sh = h / ratio
-  ctx.drawImage(image, (image.naturalWidth - sw) / 2, (image.naturalHeight - sh) / 2, sw, sh, x, y, w, h)
+  ctx.drawImage(image, (image.width - sw) / 2, (image.height - sh) / 2, sw, sh, x, y, w, h)
 }
 
 function paintWork(ctx, work, x, y, w, h, palette, accent, image) {

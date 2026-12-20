@@ -2,7 +2,7 @@
 
 [打开 TasteScope](https://jerryvon39.github.io/TasteScope/) · [Steam 文件分析](https://jerryvon39.github.io/TasteScope/#steam)
 
-正式站提供浏览器直连 Bangumi、Steam 官方身份验证和游戏库文件分析。只有 Steam 登录查询需要 Cloudflare Workers。静态资源与 JSON 导入不依赖 Flask、Redis 或 Vercel。Python 本地完整版保留直接查询两个平台的能力。
+正式站提供浏览器直连 Bangumi、Steam 官方身份验证和游戏库文件分析。Steam 登录查询、Bangumi 备用线路及导出时的 Bangumi 封面转发使用 Cloudflare Workers。静态资源与 JSON 导入不依赖 Flask、Redis 或 Vercel。Python 本地完整版保留直接查询两个平台的能力。
 
 ![Steam 数据导入](report-previews/pages-steam.png)
 

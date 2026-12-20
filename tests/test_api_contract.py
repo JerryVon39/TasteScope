@@ -197,7 +197,7 @@ def test_missing_key_and_limits(tmp_path):
     assert c.post(URL, json={"q": UID}).status_code == 503
     assert c.post(URL, json={"q": "a" * 9000}).status_code == 413
     assert c.post(URL, json=["x"]).status_code == 400
-    assert c.get("/api/health").json["version"] == "4.0.0"
+    assert c.get("/api/health").json["version"] == "4.0.1"
     assert c.get("/api/health").json["local"] is False
 
 

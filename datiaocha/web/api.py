@@ -3,7 +3,7 @@
 import time
 from contextlib import nullcontext
 
-from flask import Blueprint, current_app, request, session
+from flask import Blueprint, Response, current_app, request, session
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 from ..clients.bangumi import BangumiClient, subject
@@ -108,7 +108,7 @@ def genres():
 
 @bp.post("/bangumi/<action>")
 def bangumi(action):
-    if action not in {"profile", "collections", "subject"}:
+    if action not in {"profile", "collections", "subject", "cover"}:
         raise AppError("资源不存在", 404)
     q = query()
     config = settings()
@@ -119,6 +119,9 @@ def bangumi(action):
     if hosted:
         client.session.trust_env = False
     with client.session:
+        if action == "cover":
+            content, mime = client.cover(q)
+            return Response(content, mimetype=mime)
         if action == "profile":
             data = client.profile(q)
         elif action == "subject":

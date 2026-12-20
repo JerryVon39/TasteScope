@@ -6,6 +6,15 @@ const enabled =
   location.origin === 'https://jerryvon39.github.io' &&
   ['/TasteScope/', '/TasteScope/index.html'].includes(location.pathname)
 let session = ''
+export function requestCover(key, signal) {
+  if (!enabled) return null
+  return fetch(worker + '/bangumi/cover/' + key, {
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    redirect: 'error',
+    signal,
+  })
+}
 const verifierKey = 'tastescope:steam:proof'
 const encode = (bytes) =>
   btoa(String.fromCharCode(...bytes))
@@ -37,7 +46,7 @@ async function steamRequest(action, body, signal) {
 }
 export async function health() {
   const info = {
-    version: '4.0.0',
+    version: '4.0.1',
     pages: true,
     local: false,
     bangumiRelay: enabled,

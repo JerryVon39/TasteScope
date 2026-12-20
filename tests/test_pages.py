@@ -465,6 +465,77 @@ def test_rejects_untrusted_worker_origin():
 
 
 @pytest.mark.e2e
+def test_share_cover_retry_and_downloaded_pixels(browser):
+    import base64
+
+    base = "https://jerryvon39.github.io/TasteScope/"
+    relay = "https://tastescope-steam.jerryvon39.workers.dev"
+    files = build_pages.site_files(relay)
+    calls = []
+    with browser.new_context(accept_downloads=True) as context:
+        p = context.new_page()
+        p.set_default_timeout(12000)
+        marker = p.evaluate("""() => {
+          const c = document.createElement('canvas')
+          c.width = c.height = 8
+          const ctx = c.getContext('2d')
+          ctx.fillStyle = '#11ee22'
+          ctx.fillRect(0, 0, 8, 8)
+          return c.toDataURL().split(',')[1]
+        }""")
+
+        def route(r):
+            req = r.request
+            if req.url.startswith(base):
+                name = urlparse(req.url).path.removeprefix("/TasteScope/") or "index.html"
+                mime = (
+                    "text/javascript"
+                    if name.endswith(".js")
+                    else "text/css"
+                    if name.endswith(".css")
+                    else "text/html"
+                )
+                return r.fulfill(body=files[name], content_type=mime + "; charset=utf-8")
+            if not req.url.startswith(relay + "/bangumi/cover/"):
+                return r.abort()
+            calls.append(req.url)
+            assert not {"cookie", "authorization", "referer"}.intersection(req.headers)
+            return r.fulfill(
+                headers={"Access-Control-Allow-Origin": "https://jerryvon39.github.io"},
+                status=502 if len(calls) == 1 else 200,
+                content_type="image/png",
+                body=base64.b64decode(marker),
+            )
+
+        context.route("**/*", route)
+        p.goto(base + "#bangumi")
+        p.click("#sharePoster")
+        assert not calls
+        p.check("#shareArt")
+        expect(p.locator("#shareStatus")).to_contain_text("部分图片不可用")
+        p.uncheck("#shareArt")
+        p.check("#shareArt")
+        expect(p.locator("#shareDownload")).to_be_enabled()
+        expect(p.locator("#shareStatus")).to_be_empty()
+        assert len(calls) == 2 and calls[0] == calls[1]
+        with p.expect_download() as dl:
+            p.click("#shareDownload")
+        png = base64.b64encode(dl.value.path().read_bytes()).decode()
+        rgba = p.evaluate(
+            """async encoded => {
+          const img = new Image()
+          img.src = 'data:image/png;base64,' + encoded
+          await img.decode()
+          const ctx = document.createElement('canvas').getContext('2d')
+          ctx.drawImage(img, 600, 450, 1, 1, 0, 0, 1, 1)
+          return [...ctx.getImageData(0, 0, 1, 1).data]
+        }""",
+            png,
+        )
+        assert rgba == [17, 238, 34, 255]
+
+
+@pytest.mark.e2e
 @pytest.mark.parametrize("direct_failure", ["timeout", "service-unavailable"])
 def test_bangumi_connection_modes(browser, direct_failure):
     from tools.build_pages import site_files

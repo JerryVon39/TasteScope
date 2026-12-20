@@ -58,14 +58,12 @@ def create_public_app(env=None, *, store=None):
     if not countries:
         raise RuntimeError("请配置 DATIAOCHA_DATA_REGIONS 说明数据处理地区")
     app = _base_app(settings, local=False, public=True)
-    readers = []
-    for owner, token in (
-        (env.get("STEAM_GUEST_OWNER_ID"), env.get("STEAM_GUEST_API_KEY", "").strip()),
-        (env.get("STEAM_KEY_OWNER_ID"), settings.api_key),
-    ):
-        if valid_steam_id(owner) and token and token not in {key for _, key in readers}:
-            readers.append((owner, token))
-    app.extensions["guest_readers"] = readers
+    # 保留原有的访客功能启用条件，选用密钥时不依赖查询目标。
+    guest_key = env.get("STEAM_GUEST_API_KEY", "").strip()
+    if guest_key and valid_steam_id(env.get("STEAM_GUEST_OWNER_ID")):
+        app.extensions["guest_key"] = guest_key
+    elif valid_steam_id(env.get("STEAM_KEY_OWNER_ID")):
+        app.extensions["guest_key"] = settings.api_key
     app.config.update(
         SECRET_KEY=secret,
         SITE_URL=site,

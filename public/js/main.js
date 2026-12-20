@@ -119,7 +119,7 @@ function retryLabel() {
   if (online && config.steamGuest)
     $('searchLabel').textContent = guestWait
       ? `等待 ${Math.ceil((steamWait.guest - now) / 1000)} 秒`
-      : '查询公开库'
+      : '查询游戏库'
   $('retry').textContent = remaining > 0 ? `等待 ${remaining} 秒` : '重试'
   if (remaining > 0 || guestWait || personalWait) timer = setInterval(retryLabel, 1000)
 }
@@ -236,7 +236,7 @@ function update() {
         .join(' · ')
     : `Bangumi 动画报告 · 分析范围 ${states[scope]}${data.complete ? '' : ` · 仅读取 ${data.items.length}/${data.total ?? '未知'}`}`
   if (data.imported) state.caption += ' · JSON 导入'
-  if (data.guest) state.caption += ' · 公开查询'
+  if (data.guest) state.caption += ' · 访客查询'
   if (state.demo) state.caption += data.asOf ? ' · 公开快照 ' + data.asOf : ' · 示例文件'
   render(state)
   if ($('transfer'))
@@ -661,7 +661,7 @@ function accessView() {
   $('importArea').hidden = !steam
   const active = config.public && steam
   $('lookup').hidden = !config.version || (steam && (config.public || pages) && !config.steamGuest)
-  $('searchLabel').textContent = steam && config.steamGuest ? '查询公开库' : '开始调查'
+  $('searchLabel').textContent = steam && config.steamGuest ? '查询游戏库' : '开始调查'
   $('steamAccess').hidden = !active
   if (pages) {
     $('hint').textContent = steam
@@ -670,7 +670,7 @@ function accessView() {
   }
   if (!active) return
   $('hint').textContent = config.steamGuest
-    ? '免登录 · 支持 SteamID64、自定义名称和主页链接。仅查询公开游戏库。'
+    ? '免登录 · 支持 SteamID64、自定义名称和主页链接。仅限获授权的查询，游戏详情以服务端密钥可见范围为准。'
     : '可通过 Steam 登录查询本人，或在本机导入 JSON。'
   $('steamInfo').textContent = !config.steam
     ? 'Steam 在线查询暂未开放，仍可导入 JSON。'
@@ -761,10 +761,10 @@ const ready = health()
       if (info.steam) {
         $('mode').textContent = 'GitHub Pages · Cloudflare Workers'
         $('steamGuide').textContent =
-          '输入 SteamID64、自定义名称或主页链接查询公开库。也可登录后点击“生成我的报告”。会话最多一小时，刷新页面后请重新登录。'
+          '输入 SteamID64、自定义名称或主页链接查询游戏库。也可登录后点击“生成我的报告”。会话最多一小时，刷新页面后请重新登录。'
         $('config').textContent = '不登录也可以选择或拖放 JSON 文件，文件只在本机解析。'
         $('privacy').textContent =
-          'Steam 在线查询经 Cloudflare Workers。公开查询会发送输入的账号，并按来源和目标账号限流。JSON 在浏览器本地解析。Bangumi 可直连官方接口，也可经 Cloudflare 转发查询参数。'
+          'Steam 在线查询经 Cloudflare Workers。访客查询会发送输入的账号，并按来源和目标账号限流。JSON 在浏览器本地解析。Bangumi 可直连官方接口，也可经 Cloudflare 转发查询参数。'
         $('processing').textContent =
           $('privacy').textContent + ' 登录会跳转 Steam 官方页面，站点不收集密码。页面图片来自各平台。启用封面后，嵌入报告或海报的 Bangumi 封面由 Cloudflare 转发，仅发送公开封面路径。'
         $('retention').textContent =
@@ -776,11 +776,11 @@ const ready = health()
       }
     } else if (info.public) {
       $('steamGuide').textContent =
-        '可在本机导入 JSON，或通过 Steam 登录后生成本人报告。启用公开查询的站点也可输入 SteamID64、自定义名称或主页链接。'
+        '可在本机导入 JSON，或通过 Steam 登录后生成本人报告。启用访客查询的站点也可输入 SteamID64、自定义名称或主页链接。'
       $('config').textContent = info.steam
         ? '登录最多保留一小时，可随时退出。'
         : 'Steam 在线查询暂未开放。'
-      $('privacy').textContent = '公开查询会发送输入的账号。JSON 和报告在浏览器内处理。'
+      $('privacy').textContent = '访客查询会发送输入的账号。JSON 和报告在浏览器内处理。'
       $('processing').textContent =
         '登录由 Steam OpenID 完成。浏览器使用安全 Cookie 保存签名后的 SteamID 和会话标识，最长一小时，退出后服务端凭证失效。我们不收集 Steam 密码。输入的 Bangumi 查询信息会发送至官方 API。页面图片来自平台，嵌入报告或海报的 Bangumi 封面由本站服务端读取。'
       $('retention').textContent =
@@ -807,8 +807,8 @@ const ready = health()
     } else $('retention').textContent = $('privacy').textContent
     if (info.steamGuest) {
       $('processing').textContent +=
-        ' 公开查询不发送登录凭证。服务器临时核对密钥所属账号的好友关系，排除本人或好友专属视图。好友列表不保存、不发给访客。'
-      $('retention').textContent += ' 公开查询按访问来源和目标账号的摘要限流，单来源日限额保留 24 小时。'
+        ' 访客查询不发送登录凭证。服务器不读取好友列表。游戏详情按服务端密钥的可见范围返回，可能包含仅好友或本人可见的内容。'
+      $('retention').textContent += ' 访客查询按访问来源和目标账号的摘要限流，单来源日限额保留 24 小时。'
     }
   })
   .catch(() => {

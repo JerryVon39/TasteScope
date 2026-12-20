@@ -36,12 +36,11 @@ def guest_site(config, store):
     return create_public_app(config, store=store)
 
 
-def mock_guest(mock, *, friends=None, visibility=3, owned=None, identifier=ID):
+def mock_guest(mock, *, visibility=3, owned=None, identifier=ID):
     api = "https://api.steampowered.com/"
     mock.get(
         api + "ISteamUser/ResolveVanityURL/v1/", json={"response": {"success": 1, "steamid": ID}}
     )
-    mock.get(api + "ISteamUser/GetFriendList/v1/", json={"friendslist": {"friends": friends or []}})
     mock.get(
         api + "ISteamUser/GetPlayerSummaries/v2/",
         json={
@@ -90,7 +89,7 @@ def test_guest_public_and_ticket_isolation(guest_site, q, store, monkeypatch):
         response = post(c, GUEST, {"q": q})
         assert response.status_code == 200
         assert all("Cookie" not in call.request.headers for call in mock.calls)
-        assert len(mock.calls) == (5 if "Example" in q else 4)
+        assert len(mock.calls) == (4 if "Example" in q else 3)
     report = response.json
     assert report["guest"] and report["name"] == "Visible"
     assert report["id"] == ID and report["games"][0]["minutes"] == 100
@@ -124,7 +123,7 @@ def test_guest_public_and_ticket_isolation(guest_site, q, store, monkeypatch):
 @pytest.mark.parametrize(
     "params,status",
     [
-        ({"friends": [{"steamid": ID}]}, 403),
+        ({"visibility": 1}, 403),
         ({"visibility": 2}, 403),
         ({"identifier": OWNER}, 403),
         ({"owned": {}}, 403),
@@ -140,10 +139,9 @@ def test_guest_private_or_invalid_library(guest_site, params, status):
         assert not any("RecentlyPlayed" in call.request.url for call in mock.calls)
 
 
-def test_guest_config_and_owner_protection(public, guest_site):
+def test_guest_config_and_input_validation(public, guest_site):
     assert post(public.test_client(), GUEST, {"q": ID}).status_code == 503
     c = guest_site.test_client()
-    assert post(c, GUEST, {"q": OWNER}).status_code == 403
     assert post(c, GUEST, {"q": "https://example.org/id/A"}).status_code == 400
     assert post(c, GUEST, {"q": [ID, OWNER]}).status_code == 400
     assert post(c, GUEST, {"q": ID, "extra": 1}).status_code == 400
@@ -163,15 +161,26 @@ def test_guest_alternate_reader_and_missing_playtime(config, store):
         r = post(app.test_client(), GUEST, {"q": ID})
         assert r.status_code == 200 and r.json["games"][0]["minutes"] is None
         assert r.json["ticket"] is None and r.json["warnings"]
-        assert all("secondary-test-only" not in call.request.url for call in mock.calls)
+        assert all("secondary-test-only" in call.request.url for call in mock.calls)
 
 
-def test_guest_rejects_unconfirmed_friend_visibility(guest_site):
-    with responses.RequestsMock() as mock:
-        mock.get("https://api.steampowered.com/ISteamUser/GetFriendList/v1/", status=401)
-        response = post(guest_site.test_client(), GUEST, {"q": ID})
-        assert response.status_code == 502
-        assert len(mock.calls) == 1 and "games" not in response.json
+@pytest.mark.parametrize("target", [OWNER, ID])
+def test_guest_does_not_read_friend_list_or_exclude_key_owner(guest_site, target):
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as mock:
+        mock_guest(mock, identifier=target)
+        response = post(guest_site.test_client(), GUEST, {"q": target})
+        assert response.status_code == 200 and response.json["id"] == target
+        assert response.json["games"][0]["id"] == 730
+        assert len(mock.calls) == 3
+        assert all("GetFriendList" not in call.request.url for call in mock.calls)
+
+
+def test_guest_owner_still_requires_public_profile(guest_site):
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as mock:
+        mock_guest(mock, identifier=OWNER, visibility=2)
+        response = post(guest_site.test_client(), GUEST, {"q": OWNER})
+        assert response.status_code == 403 and "games" not in response.json
+        assert len(mock.calls) == 1
 
 
 def test_guest_limits_shared_across_instances(config, store, guest_site):
@@ -182,13 +191,13 @@ def test_guest_limits_shared_across_instances(config, store, guest_site):
         assert post(c, GUEST, {"q": ID}).json["games"] == []
         again = post(second, GUEST, {"q": "Example"})
         assert again.status_code == 429 and 0 < int(again.headers["Retry-After"]) <= 10
-        assert len(mock.calls) == 5
+        assert len(mock.calls) == 4
         for _ in range(2):
             assert post(c, GUEST, {"q": ID}).status_code == 429
         blocked = post(second, GUEST, {"q": OWNER})
         assert blocked.status_code == 429 and int(blocked.headers["Retry-After"]) > 10
         prefix = guest_site.extensions["shared"].prefix + "quota:"
-        assert store.zcard(prefix + "steam-web") == store.zcard(prefix + "guest-web") == 5
+        assert store.zcard(prefix + "steam-web") == store.zcard(prefix + "guest-web") == 4
     signed_in(c)
     assert c.get("/api/health", base_url=BASE).json["logged_in"]
 

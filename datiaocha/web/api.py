@@ -1,7 +1,7 @@
 """只读业务 API。签名限制商店补充查询的范围和有效期。"""
 
 import time
-from contextlib import ExitStack, nullcontext
+from contextlib import nullcontext
 
 from flask import Blueprint, Response, current_app, request, session
 from itsdangerous import BadSignature, URLSafeTimedSerializer
@@ -9,7 +9,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from ..clients.bangumi import COLLECTION_LIMIT, BangumiClient, subject
 from ..clients.steam import SteamClient
 from ..errors import AppError
-from ..services.steam_service import PRIVATE_LIBRARY, guest_id, summary
+from ..services.steam_service import guest_id, summary
 from .identity import require_user
 
 bp = Blueprint("api", __name__, url_prefix="/api/v3")
@@ -39,7 +39,7 @@ def account():
     return require_user()
 
 
-def steam(*, reader_key=None, deadline=None):
+def steam(*, reader_key=None):
     cfg = settings()
     if not cfg.has_api_key:
         if current_app.extensions.get("shared"):
@@ -51,7 +51,7 @@ def steam(*, reader_key=None, deadline=None):
         timeout=min(10, cfg.timeout),
         attempts=1 if reader_key else 2,
         before_request=current_app.extensions["steam_budget"],
-        deadline=deadline or time.monotonic() + 55,
+        deadline=time.monotonic() + 55,
     )
 
     if current_app.extensions.get("shared"):
@@ -100,10 +100,10 @@ def signed_result(result, guest_source=None):
 
 def guest_access():
     shared = current_app.extensions.get("shared")
-    if not shared or not current_app.extensions.get("guest_readers") or not settings().has_api_key:
-        raise AppError("公开库查询尚未配置，请使用 Steam 登录或导入 JSON。", 503)
+    if not shared or not current_app.extensions.get("guest_key") or not settings().has_api_key:
+        raise AppError("访客查询尚未配置，请使用 Steam 登录或导入 JSON。", 503)
     if request.query_string or "Authorization" in request.headers:
-        raise AppError("请单独提交公开查询。")
+        raise AppError("请单独提交访客查询。")
     return shared, shared.source()
 
 
@@ -116,21 +116,14 @@ def guest_profile():
     if set(body()) != {"q"}:
         raise AppError("每次只能查询一个账号。")
     q = query()
-    deadline = time.monotonic() + 55
-    with ExitStack() as stack:
-        uid = None
-        for owner, key in current_app.extensions["guest_readers"]:
-            client = steam(reader_key=key, deadline=deadline)
-            stack.enter_context(client.session)
-            if uid is None:
-                uid = guest_id(client, q)
-                target = shared.digest(uid)
-                shared.limit("guest-repeat:" + target, 1, 10)
-                shared.limit("guest-target:" + target, 4)
-                stack.enter_context(shared.exclusive("guest-summary:" + target, 65))
-            if owner != uid and not client.is_friend(owner, uid):
-                return signed_result(summary(client, uid, guest=True), source)
-    raise AppError(PRIVATE_LIBRARY, 403)
+    client = steam(reader_key=current_app.extensions["guest_key"])
+    with client.session:
+        uid = guest_id(client, q)
+        target = shared.digest(uid)
+        shared.limit("guest-repeat:" + target, 1, 10)
+        shared.limit("guest-target:" + target, 4)
+        with shared.exclusive("guest-summary:" + target, 65):
+            return signed_result(summary(client, uid, guest=True), source)
 
 
 @bp.post("/steam/genres")

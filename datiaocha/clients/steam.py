@@ -123,7 +123,7 @@ class SteamClient:
 
     # ── 基础请求 ──────────────────────────────────────────────
 
-    def _get(self, url: str, params: dict, *, root: str = "response") -> dict:
+    def _get(self, url: str, params: dict) -> dict:
         """发送 GET 请求并处理错误。
 
         国内网络直连 Steam 时常出现连接重置（WinError 10054）/ 超时，
@@ -150,7 +150,7 @@ class SteamClient:
             if resp.status_code != 200:
                 raise SteamError("Steam API 请求失败，请稍后重试。")
             data = resp.json()
-            if not isinstance(data, dict) or not isinstance(data.get(root), dict):
+            if not isinstance(data, dict) or not isinstance(data.get("response"), dict):
                 raise SteamError("Steam 返回了无效数据。")
             return data
         except requests.Timeout:
@@ -179,24 +179,6 @@ class SteamClient:
                 raise SteamError("Steam 返回的账号编号无效。")
             return uid
         return None
-
-    def is_friend(self, owner: str, target: str) -> bool:
-        data = self._get(
-            f"{BASE_STEAM_API}/ISteamUser/GetFriendList/v1/",
-            {"steamid": owner, "relationship": "friend"},
-            root="friendslist",
-        )
-        friends = data["friendslist"].get("friends")
-        if not isinstance(friends, list) or any(
-            not isinstance(f, dict)
-            or not isinstance(f.get("steamid"), str)
-            or len(f["steamid"]) != 17
-            or not f["steamid"].isascii()
-            or not f["steamid"].isdecimal()
-            for f in friends
-        ):
-            raise SteamError("暂时无法验证公开可见性。")
-        return any(f["steamid"] == target for f in friends)
 
     def get_player_summaries(self, steam_id: str) -> dict:
         """获取玩家基本信息（昵称、头像、注册时间等）。"""

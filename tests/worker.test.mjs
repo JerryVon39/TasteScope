@@ -20,7 +20,7 @@ const owner = '76561198000000002'
 const verifier = randomBytes(32).toString('base64url')
 const challenge = createHash('sha256').update(verifier).digest('base64url')
 function setup(t, owned, options = {}) {
-  const { visibility = 3, friends = [], recent = { total_count: 0 } } = options
+  const { visibility = 3, recent = { total_count: 0 } } = options
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
   const ledger = new Ledger({
@@ -54,10 +54,7 @@ function setup(t, owned, options = {}) {
     assert.ok([env.STEAM_API_KEY, env.STEAM_GUEST_API_KEY].includes(target.searchParams.get('key')))
     if (target.pathname.includes('ResolveVanityURL'))
       return Response.json({ response: { success: 1, steamid: uid } })
-    if (target.pathname.includes('GetFriendList')) {
-      assert.equal(target.searchParams.get('relationship'), 'friend')
-      return Response.json({ friendslist: { friends } })
-    }
+    assert.ok(!target.pathname.includes('GetFriendList'))
     assert.equal(target.searchParams.get('steamids') || target.searchParams.get('steamid'), uid)
     const data = url.includes('GetPlayerSummaries')
       ? { players: [{ steamid: uid, personaname: 'Player', communityvisibilitystate: visibility }] }
@@ -233,11 +230,11 @@ test('Guest aliases resolve before target throttling. Tickets are scoped to sour
   assert.equal(report.id, uid)
   assert.equal(report.recent.length, 1)
   assert.ok(!JSON.stringify(report).includes('unlisted'))
-  assert.equal(f.calls.length, 5)
+  assert.equal(f.calls.length, 4)
   const repeat = await f.post('/guest-summary', {q:uid}, '', origin, '192.0.2.2')
   assert.equal(repeat.status, 429)
   assert.equal(repeat.headers.get('Retry-After'), '10')
-  assert.equal(f.calls.length, 5)
+  assert.equal(f.calls.length, 4)
   const data = {ticket:report.ticket,id:1}
   assert.equal((await f.post('/guest-genres', data)).status, 200)
   assert.equal((await f.post('/guest-genres', {...data,id:2})).status, 403)
@@ -264,10 +261,27 @@ test('Guest validation: single account, fixed domains and fail closed when owner
   assert.equal(f.calls.length, 0)
 })
 
-test('Guest visibility: refuse privileged views, private profiles and unavailable libraries', async (t) => {
+test('Guest queries use the same visibility checks for the key owner and other accounts', async (t) => {
+  for (const reader of [uid, owner]) {
+    const f = setup(t)
+    f.env.STEAM_KEY_OWNER_ID = reader
+    const result = await f.post('/guest-summary', { q: uid })
+    assert.equal(result.status, 200)
+    assert.equal((await result.json()).games[0].id, 1)
+    assert.equal(f.calls.length, 3)
+    assert.ok(f.calls.every((url) => !url.includes('GetFriendList')))
+    const costs = f.db.prepare("SELECT value FROM leases WHERE key GLOB 'guest-hour:*'").all()
+    assert.deepEqual(costs.map((r) => r.value), [3])
+    const hidden = setup(t, undefined, { visibility: 2 })
+    hidden.env.STEAM_KEY_OWNER_ID = reader
+    assert.equal((await hidden.post('/guest-summary', { q: uid })).status, 403)
+    assert.equal(hidden.calls.length, 1)
+  }
+})
+
+test('Guest visibility: refuse private profiles and unavailable libraries', async (t) => {
   for (const [q, options, games, status] of [
-    [owner, {}, undefined, 403], [uid, {friends:[{steamid:uid}]}, undefined, 403],
-    [uid, {friends:null}, undefined, 502], [uid, {visibility:1}, undefined, 403],
+    [uid, {visibility:1}, undefined, 403],
     [uid, {}, {}, 403], [uid, {}, {game_count:1,games:[]}, 502],
   ]) {
     const f = setup(t, games, options)
@@ -286,7 +300,7 @@ test('Guest visibility: refuse privileged views, private profiles and unavailabl
   dual.env.STEAM_GUEST_API_KEY = 'secondary'
   dual.env.STEAM_GUEST_OWNER_ID = uid
   assert.equal((await dual.post('/guest-summary', {q:uid})).status,200)
-  assert.ok(dual.calls.every((url)=> !url.includes('secondary')))
+  assert.ok(dual.calls.every((url) => url.includes('secondary')))
 })
 
 test('Guest quotas share IPv6 /64 and total budget, protect authenticated capacity', async (t) => {
@@ -310,7 +324,7 @@ test('Guest quotas share IPv6 /64 and total budget, protect authenticated capaci
 test('Guest daily, target and shared quotas expire independently', async (t) => {
   const f = setup(t)
   const at = 1700000000
-  const reserve = (ip, time) => f.ledger.reserve({action:'guest-summary', cost:5, ip}, time).wait
+  const reserve = (ip, time) => f.ledger.reserve({action:'guest-summary', cost:4, ip}, time).wait
   for (let i=0;i<40;i++) assert.equal(reserve('A',at+i*61),0)
   assert.ok(reserve('A',at+40*61)>80000)
   assert.equal(reserve('A',at+86400),0)

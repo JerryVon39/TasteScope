@@ -492,7 +492,7 @@ def test_steam_worker_redirect_and_logout(browser, pages_site, logout_status):
     page.fill("#q", "guest")
     page.click("#submit")
     expect(page.locator(".identity")).to_contain_text("Guest Test")
-    expect(page.locator(".detail")).to_contain_text("公开查询")
+    expect(page.locator(".detail")).to_contain_text("访客查询")
     page.click("#extend")
     expect(page.locator(".panels")).to_contain_text("公开分类")
     page.click("#identityAction")

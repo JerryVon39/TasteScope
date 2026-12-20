@@ -30,7 +30,7 @@ test('workerd verifies OpenID and fetches the complete report without following 
           bindings: {
             TOKEN_KEY: randomBytes(48).toString('hex'),
             STEAM_API_KEY: 'mock-only',
-            STEAM_KEY_OWNER_ID: '76561198000000002',
+            STEAM_KEY_OWNER_ID: uid,
             SITE_URL: site,
           },
           durableObjects: { GUARD: { className: 'Guard', useSQLite: true } },
@@ -74,8 +74,7 @@ test('workerd verifies OpenID and fetches the complete report without following 
               return Response.json({ 34: { data: { genres: [{ description: '冒险' }] } } })
             if (url.hostname !== 'api.steampowered.com' || url.searchParams.get('key') !== 'mock-only')
               return new Response('invalid', { status: 403 })
-            if (url.pathname.includes('GetFriendList'))
-              return Response.json({ friendslist: { friends: [] } })
+            assert.ok(!url.pathname.includes('GetFriendList'))
             if (url.pathname.includes('ResolveVanityURL'))
               return Response.json({ response: { steamid: uid, success: 1 } })
             const response = url.pathname.includes('GetPlayer')

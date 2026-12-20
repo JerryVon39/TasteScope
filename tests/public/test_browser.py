@@ -39,7 +39,6 @@ def online(config, store, monkeypatch, browser, request):
             "communityvisibilitystate": 3,
         },
     )
-    monkeypatch.setattr(SteamClient, "is_friend", lambda *_: False)
     monkeypatch.setattr(
         SteamClient,
         "get_owned_games",
@@ -139,7 +138,7 @@ def test_guest_rate_limit_keeps_login_and_json_available(online):
     expect(p.locator("#chooseFile")).to_be_visible()
     p.fill("#q", "76561198000000003")
     p.click("#submit")
-    expect(p.locator(".identity")).to_contain_text("公开查询")
+    expect(p.locator(".identity")).to_contain_text("访客查询")
     p.click("#extend")
     expect(p.locator(".panels")).to_contain_text("动作")
     p.click("#submit")
@@ -160,7 +159,7 @@ def test_guest_rate_limit_keeps_login_and_json_available(online):
     expect(p.locator("#identityAction")).to_contain_text("生成我的报告")
     p.click("#identityAction")
     expect(p.locator(".identity h2")).to_contain_text("Public tester")
-    expect(p.locator(".detail")).not_to_contain_text("公开查询")
+    expect(p.locator(".detail")).not_to_contain_text("访客查询")
 
 
 def test_public_bangumi_and_policy(online):

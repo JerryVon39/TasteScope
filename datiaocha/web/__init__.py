@@ -121,7 +121,7 @@ def _base_app(settings: Settings, *, local: bool, public: bool):
 
             extra = {
                 "logged_in": bool(session_id()),
-                "steamGuest": bool(app.extensions.get("guest_readers")) and settings.has_api_key,
+                "steamGuest": bool(app.extensions.get("guest_key")) and settings.has_api_key,
                 "repository": app.config["REPOSITORY"],
                 "regions": app.config["DATA_REGIONS"],
             }

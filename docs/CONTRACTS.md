@@ -31,7 +31,7 @@ py -3.14 -m venv .venv
 | POST /api/auth/login | 空 JSON | 仅公网，返回 Steam 官方登录地址 |
 | GET /api/auth/callback | OpenID 参数 | 仅公网，校验登录结果后重定向 |
 | POST /api/auth/logout | 空 JSON | 仅公网，撤销会话 |
-| /api/v3/steam/guest-summary | 仅托管模式，单个 q | 公开报告、guest 标记及独立补全凭证。拒绝未确认公开的游戏库 |
+| /api/v3/steam/guest-summary | 仅托管模式，单个 q | 访客报告、guest 标记及独立补全凭证。要求个人资料公开且密钥可读取游戏库 |
 | /api/v3/steam/guest-genres | 仅托管模式，ticket、id | 访问来源及应用编号须匹配访客凭证 |
 | /api/v3/steam/summary | 本机填 q，公网使用空 JSON | 字符串账号、资料、全库及近期分钟数、警告、类型查询凭证 |
 | /api/v3/steam/genres | ticket、id | 仅对签名范围内的单个游戏返回类型 |

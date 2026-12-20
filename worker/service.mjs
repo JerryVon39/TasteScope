@@ -143,10 +143,10 @@ function steamAPI(secret, fetcher) {
     if (res.status === 429) throw new Problem(429, 'Steam 正在限流，请稍后重试。', 60)
     check(res.ok, 502, 'Steam 暂时无法访问。')
     const body = await res.json()
-    return method === 'ISteamUser/GetFriendList/v1' ? body.friendslist : body.response
+    return body.response
   }
 }
-const privateLibrary = '无法确认该游戏库公开可见。请检查个人资料和游戏详情的公开设置。'
+const privateLibrary = '无法读取游戏库。请检查个人资料和游戏详情的可见性。'
 const steamID = (value) =>
   typeof value === 'string' && /^\d{17}$/.test(value) &&
   BigInt(value) > 76561197960265728n && BigInt(value) <= 76561202255233023n
@@ -165,23 +165,22 @@ function guestQuery(value) {
   return { vanity: name }
 }
 
-function guestReaders(env) {
-  const readers = []
+// Keep v4.1's opt-in configuration. The target never determines which key is used.
+function guestKey(env) {
   if (env.STEAM_GUEST_API_KEY && steamID(env.STEAM_GUEST_OWNER_ID))
-    readers.push([env.STEAM_GUEST_OWNER_ID, env.STEAM_GUEST_API_KEY])
-  if (steamID(env.STEAM_KEY_OWNER_ID) && !readers.some(([, key]) => key === env.STEAM_API_KEY))
-    readers.push([env.STEAM_KEY_OWNER_ID, env.STEAM_API_KEY])
-  return readers
+    return env.STEAM_GUEST_API_KEY
+  return steamID(env.STEAM_KEY_OWNER_ID) ? env.STEAM_API_KEY : null
 }
 
 async function guestSummary(q, env, fetcher, reserve) {
-  const readers = guestReaders(env)
-  check(readers.length, 503, '公开库查询尚未配置，请使用 Steam 登录或导入 JSON。')
+  const secret = guestKey(env)
+  check(secret, 503, '访客查询尚未配置，请使用 Steam 登录或导入 JSON。')
+  const call = steamAPI(secret, fetcher)
   let { uid, vanity } = guestQuery(q)
-  // 先预留所有可能发出的请求，包括名称解析和可见性检查。
-  await reserve('guest-summary', null, 3 + readers.length + Number(Boolean(vanity)))
+  // 资料、游戏库、近期记录各一次，自定义名称另需一次解析。
+  await reserve('guest-summary', null, vanity ? 4 : 3)
   if (vanity) {
-    const resolved = await steamAPI(readers[0][1], fetcher)('ISteamUser/ResolveVanityURL/v1', {
+    const resolved = await call('ISteamUser/ResolveVanityURL/v1', {
       vanityurl: vanity,
     })
     check(resolved?.success === 1, 404, '未找到该 Steam 自定义名称。')
@@ -189,17 +188,7 @@ async function guestSummary(q, env, fetcher, reserve) {
     check(steamID(uid), 502, 'Steam 返回了无效账号。')
   }
   await reserve('guest-target', { uid })
-  // A key can see more than an anonymous visitor. Never use a self or friend view.
-  for (const [owner, secret] of readers) {
-    if (owner === uid) continue
-    const call = steamAPI(secret, fetcher)
-    const list = await call('ISteamUser/GetFriendList/v1', { steamid: owner, relationship: 'friend' })
-    check(Array.isArray(list?.friends) && list.friends.every((f) => steamID(f?.steamid)), 502,
-      '暂时无法验证公开可见性。')
-    if (list.friends.some((f) => f.steamid === uid)) continue
-    return summary(uid, call, true)
-  }
-  throw new Problem(403, privateLibrary)
+  return summary(uid, call, true)
 }
 
 async function summary(uid, call, guest = false) {
@@ -383,7 +372,7 @@ async function execute(req, env, guard, fetcher, ctx) {
   }
   check(data && typeof data === 'object' && !Array.isArray(data), 400, '数据格式错误。')
   if (guest) {
-    check(!url.search && !req.headers.has('Authorization'), 400, '请单独提交公开查询。')
+    check(!url.search && !req.headers.has('Authorization'), 400, '请单独提交访客查询。')
     if (action === 'guest-summary') {
       check(Object.keys(data).length === 1, 400, '每次只能查询一个账号。')
       const result = await guestSummary(data.q, env, fetcher, reserve)

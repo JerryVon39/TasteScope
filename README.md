@@ -14,13 +14,13 @@ TasteScope 将 Steam 游戏库和 Bangumi 动画收藏整理成可交互的个�
 
 | 入口 | Bangumi | Steam | 适合场景 |
 | --- | --- | --- | --- |
-| [在线版](https://jerryvon39.github.io/TasteScope/) | [直接查询](https://jerryvon39.github.io/TasteScope/#bangumi) | [公开查询、本人登录或导入 JSON](https://jerryvon39.github.io/TasteScope/#steam) | 免安装，报告在浏览器生成 |
+| [在线版](https://jerryvon39.github.io/TasteScope/) | [直接查询](https://jerryvon39.github.io/TasteScope/#bangumi) | [访客查询、本人登录或导入 JSON](https://jerryvon39.github.io/TasteScope/#steam) | 免安装，报告在浏览器生成 |
 | `start-pages.bat` | 浏览器直连 | 导入 JSON | 预览 GitHub Pages 静态站，无需 Flask 或 Redis |
 | `start.bat` | Python 查询 | 在线查询、类型分析、导出 JSON | 本地完整分析和分平台保存 |
 
-在线版默认打开 Bangumi。Steam 页支持查询公开游戏库，也可通过官方登录确认身份后点“生成我的报告”，或导入游戏库 JSON。参见 [构建、导入与发布说明](docs/PAGES.md)。
+在线版默认打开 Bangumi。Steam 页支持免登录查询游戏库，也可通过官方登录确认身份后点“生成我的报告”，或导入游戏库 JSON。参见 [构建、导入与发布说明](docs/PAGES.md)。
 
-**免登录查询**　支持 17 位 SteamID64、自定义名称（如 `Hoshinagi_Shijima`）或 `steamcommunity.com/id/...`、`steamcommunity.com/profiles/...` 主页链接。每次查询一个账号，不支持显示昵称模糊搜索。个人资料和游戏详情均需公开。登录按钮仍只查询本人，JSON 文件在浏览器解析。无法排除密钥持有者或好友专属视角时，公开查询会拒绝返回数据。
+**免登录查询**　支持 17 位 SteamID64、自定义名称（如 `Hoshinagi_Shijima`）或 `steamcommunity.com/id/...`、`steamcommunity.com/profiles/...` 主页链接。每次查询一个账号，不支持显示昵称模糊搜索。个人资料需要公开，游戏库须对服务端密钥可见。登录按钮仍只查询本人，JSON 文件在浏览器解析。自 v4.1.1 起，访客查询不再检查密钥持有者及好友关系，可能展示仅本人或好友可见的游戏详情。请仅在获授权的范围内使用。
 
 在 Windows 上运行 `start.bat` 可使用本机直接查询和 JSON 导入。本机直查使用自己的密钥，只监听回环地址。纯静态预览不连接正式 Worker。托管版的三个入口已在本地 HTTPS、Redis 和 Workerd 测试环境中验证，详见 [公开查询配置和限制](docs/WORKERS.md#公开游戏库查询)。
 

@@ -47,7 +47,7 @@ async function steamRequest(action, body, signal) {
 }
 export async function health() {
   const info = {
-    version: '4.1.0',
+    version: '4.1.1',
     pages: true,
     local: false,
     bangumiRelay: enabled,

@@ -7,7 +7,7 @@ from ..clients.steam import SteamError, SteamLimit
 from ..clients.validation import integer, mapping, text
 from ..errors import AppError
 
-PRIVATE_LIBRARY = "无法确认该游戏库公开可见。请检查个人资料和游戏详情的公开设置。"
+PRIVATE_LIBRARY = "无法读取游戏库。请检查个人资料和游戏详情的可见性。"
 
 
 def valid_steam_id(uid):
@@ -143,7 +143,7 @@ def summary(client, q, *, guest=False):
             if isinstance(exc, AppError) and exc.status != 502:
                 raise
             if guest and field == "games":
-                raise SteamError("无法完整读取公开游戏库，请稍后重试。") from None
+                raise SteamError("无法完整读取游戏库，请稍后重试。") from None
             result[field] = None
             result["warnings"].append(label + "加载失败，请稍后重试。")
     if guest:

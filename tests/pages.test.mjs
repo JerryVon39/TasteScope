@@ -11,14 +11,22 @@ import { steamStats } from '../public/js/stats.js'
 import { analyzeBadges } from '../public/js/achievements.js'
 
 const relay = 'https://tastescope-steam.test.workers.dev'
-async function routedRuntime(t) {
+async function routedRuntime(t, alternate = '') {
   const source = readFileSync(new URL('../pages/runtime.js', import.meta.url), 'utf8')
   globalThis.location = new URL('https://jerryvon39.github.io/TasteScope/')
   t.after(() => delete globalThis.location)
   return import(
     'data:text/javascript;base64,' +
       Buffer.from(
-        source.replace("const worker = ''", 'const worker = ' + JSON.stringify(relay)) + '\n//' + t.name,
+        source
+          .replace(
+            '../public/js/steam-connection.js',
+            new URL('../public/js/steam-connection.js', import.meta.url).href,
+          )
+          .replace("const worker = ''", 'const worker = ' + JSON.stringify(relay))
+          .replace("const alternate = ''", 'const alternate = ' + JSON.stringify(alternate)) +
+          '\n//' +
+          t.name,
       ).toString('base64')
   )
 }
@@ -66,20 +74,21 @@ test('Bangumi 自动线路遇到 503 会尝试备用线路，后续分页沿用�
 test('Bangumi 直连接收响应体超时会切换线路，手动直连和主动取消除外', async (t) => {
   const runtime = await routedRuntime(t)
   const controller = new AbortController()
-  const lookup = (mode) =>
-    runtime.request('bangumi/profile', { q: 'sample', mode }, controller.signal)
+  const lookup = (mode) => runtime.request('bangumi/profile', { q: 'sample', mode }, controller.signal)
   let cancel = false
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url) => {
     calls.push(url.startsWith(relay) ? 'relay' : 'direct')
     if (url.startsWith(relay)) return Response.json({ id: 42 })
-    return new Response(new ReadableStream({
-      start(stream) {
-        stream.enqueue(new TextEncoder().encode('{'))
-        if (cancel) controller.abort()
-        stream.error(new DOMException('body stalled', 'TimeoutError'))
-      },
-    }))
+    return new Response(
+      new ReadableStream({
+        start(stream) {
+          stream.enqueue(new TextEncoder().encode('{'))
+          if (cancel) controller.abort()
+          stream.error(new DOMException('body stalled', 'TimeoutError'))
+        },
+      }),
+    )
   })
   await assert.rejects(lookup('direct'))
   assert.equal((await lookup('auto')).route, 'relay')
@@ -140,7 +149,10 @@ test('导出仅保留游戏字段，跨版本数据传递不依赖后端', () =>
 })
 test('仅游戏 JSON 保留分类不完整标记，不会因重新导入而获得探索者金牌', () => {
   const games = Array.from({ length: 10 }, (_, i) => ({
-    id: i + 1, title: String(i), minutes: 5, appType: 'game',
+    id: i + 1,
+    title: String(i),
+    minutes: 5,
+    appType: 'game',
   }))
   const exported = snapshotJSON({ games, recent: [], incompleteClassification: true })
   const stats = steamStats(parseSteamJSON(exported))
@@ -157,7 +169,9 @@ test('原始 Steam 库只能计算可见数据', () => {
 test('仅游戏文件分别保留累计和近期的分类缺口，不把待分类误报成零小时', () => {
   for (const field of ['incompleteClassification', 'incompleteRecentClassification']) {
     const file = parseSteamJSON(snapshotJSON({ games: [], recent: [], [field]: true }))
-    const metrics = steamStats(file).metrics.slice(1, 3).map((row) => row[1])
+    const metrics = steamStats(file)
+      .metrics.slice(1, 3)
+      .map((row) => row[1])
     assert.deepEqual(metrics, field === 'incompleteClassification' ? ['—', '0 小时'] : ['0 小时', '—'])
   }
 })
@@ -270,7 +284,10 @@ test('上一页未满时最后一页只保留上限内的收藏，仍报告真�
   )
   const page = await request('bangumi/collections', { q: 'demo', offset: 49999 })
   assert.equal(page.total, 50001)
-  assert.deepEqual(page.items.map((item) => item.id), ['50000'])
+  assert.deepEqual(
+    page.items.map((item) => item.id),
+    ['50000'],
+  )
 })
 
 test('Bangumi 评分和分页数据必须符合预期范围', async (t) => {
@@ -278,4 +295,194 @@ test('Bangumi 评分和分页数据必须符合预期范围', async (t) => {
     Response.json({ total: 1, data: [{ subject_id: 1, type: 2, rate: 11 }] }),
   )
   await assert.rejects(request('bangumi/collections', { q: 'demo', offset: 0 }), /格式/)
+})
+
+test('Steam 错误页保留 HTTP 状态、等待时间，不回显错误页或账号', async (t) => {
+  const rt = await routedRuntime(t)
+  let status
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async () =>
+      new Response('<html>my-private-name</html>', {
+        status,
+        headers: { 'Content-Type': 'text/html', 'Retry-After': '22' },
+      }),
+  )
+  for (status of [200, 401, 403, 404, 429, 502, 503, 504]) {
+    const records = []
+    await assert.rejects(
+      rt.request('steam/guest-summary', { q: 'my-private-name' }, undefined, (r) => records.push(r)),
+      (e) => {
+        assert.equal(e.status, status)
+        assert.ok(!e.message.includes('my-private-name'))
+        assert.equal(e.wait, status === 429 ? 22 : 0)
+        assert.equal(e.category, status === 200 ? 'format' : status === 504 ? 'upstream' : 'http')
+        return true
+      },
+    )
+    assert.equal(records[0].status, status)
+    assert.ok(!JSON.stringify(records).includes('my-private-name'))
+  }
+})
+
+test('探测仅发送无凭证 GET/POST，响应体中断与用户取消独立报告', async (t) => {
+  const { probeConnection, steamFetch } = await import('../public/js/steam-connection.js')
+  const rt = await routedRuntime(t)
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    calls.push([url, opts.body])
+    assert.equal(opts.credentials, 'omit')
+    assert.equal(opts.headers?.Authorization, undefined)
+    if (url.endsWith('/health')) return Response.json({ ok: true, configured: true })
+    if (url.endsWith('/probe'))
+      return Response.json({ ok: true, configured: true, probe: true, guest: true })
+    return new Response(
+      new ReadableStream({
+        start(c) {
+          c.error(new TypeError('broken'))
+        },
+      }),
+    )
+  })
+  await probeConnection(rt.steamTarget(), new AbortController().signal)
+  assert.deepEqual(calls, [
+    [relay + '/health', undefined],
+    [relay + '/probe', '{}'],
+  ])
+  await assert.rejects(steamFetch(relay + '/summary', { credentials: 'omit' }, 'summary'), {
+    category: 'interrupted',
+  })
+  const aborted = new AbortController()
+  aborted.abort()
+  await assert.rejects(probeConnection(rt.steamTarget(), aborted.signal), { name: 'AbortError' })
+  assert.equal(calls.length, 3)
+})
+
+test('自动线路只在查询前探测，实际请求失败后不重放，补全固定在原线路', async (t) => {
+  const other = 'https://alternate.example.test'
+  const rt = await routedRuntime(t, other)
+  const calls = []
+  let limited = false
+  let lost = false
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    calls.push(url)
+    if (url === relay + '/health') {
+      if (limited) return new Response('busy', { status: 429 })
+      throw new TypeError('unreachable')
+    }
+    if (url === other + '/health') return Response.json({ ok: true, configured: true })
+    if (url === other + '/probe')
+      return Response.json({ ok: true, probe: true, configured: true, guest: true })
+    if (url.endsWith('/guest-genres')) return Response.json({ ok: true, genres: [] })
+    if (lost) throw new TypeError('lost after submit')
+    return Response.json({
+      ok: true,
+      id: '76561198000000001',
+      name: 'A',
+      games: [],
+      recent: [],
+      warnings: [],
+    })
+  })
+  rt.setSteamRoute('auto')
+  const first = await rt.request('steam/guest-summary', { q: 'A' })
+  rt.setSteamRoute('primary')
+  const second = await rt.request('steam/guest-summary', { q: 'B' })
+  assert.equal(second.guestRoute, 'primary')
+  await rt.request('steam/guest-genres', { id: 1, ticket: 'stub', guestRoute: first.guestRoute })
+  assert.deepEqual(calls, [
+    relay + '/health',
+    other + '/health',
+    other + '/probe',
+    other + '/guest-summary',
+    relay + '/guest-summary',
+    other + '/guest-genres',
+  ])
+  calls.length = 0
+  rt.setSteamRoute('auto')
+  limited = true
+  await assert.rejects(rt.request('steam/guest-summary', { q: 'A' }), { status: 429 })
+  assert.deepEqual(calls, [relay + '/health'])
+  calls.length = 0
+  limited = false
+  lost = true
+  await assert.rejects(rt.request('steam/guest-summary', { q: 'A' }), { category: 'network' })
+  assert.equal(calls.filter((x) => x.endsWith('/guest-summary')).length, 1)
+  rt.setSteamRoute(other)
+  assert.equal(rt.steamTarget().health, relay + '/health')
+})
+
+test('连接超时、响应取消及手动选路不会重放查询', async (t) => {
+  const { steamFetch } = await import('../public/js/steam-connection.js')
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push(url)
+    return new Promise((resolve, reject) =>
+      options.signal.addEventListener('abort', () => reject(options.signal.reason)),
+    )
+  })
+  await assert.rejects(steamFetch(relay, {}, 'health', null, 15), { category: 'timeout' })
+  const controller = new AbortController()
+  const second = steamFetch(relay, { signal: controller.signal }, 'health')
+  controller.abort()
+  await assert.rejects(second, { category: 'cancelled' })
+  assert.equal(calls.length, 2)
+})
+test('登录与本人接口始终走主线路；有备用线路时也不会重试明确的拒绝或限流', async (t) => {
+  const other = 'https://alternate.example.test'
+  const rt = await routedRuntime(t, other)
+  const calls = []
+  let status = 403
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(url)
+    return Response.json({ ok: false }, { status })
+  })
+  rt.setSteamRoute('alternate')
+  await assert.rejects(rt.request('steam/guest-summary', { q: 'A' }), { status: 403 })
+  await assert.rejects(rt.request('steam/summary', {}), { status: 403 })
+  assert.deepEqual(calls, [other + '/guest-summary', relay + '/summary'])
+  rt.setSteamRoute('auto')
+  for (status of [401, 403, 404, 429]) {
+    calls.length = 0
+    await assert.rejects(rt.request('steam/guest-summary', { q: 'A' }), { status })
+    assert.deepEqual(calls, [relay + '/health'])
+  }
+})
+
+test('仅接受有效的探测与游戏库数据，部分报告不冒充完整结果', async (t) => {
+  const { steamFetch, retrySeconds } = await import('../public/js/steam-connection.js')
+  const game = { id: 42, title: 'One', minutes: 1 }
+  const library = {
+    ok: true,
+    name: 'A',
+    id: '76561198000000001',
+    games: [game],
+    recent: [],
+    warnings: [],
+  }
+  const records = []
+  const request = (stage) => steamFetch(relay, {}, stage, (r) => records.push(r))
+  let body
+  t.mock.method(globalThis, 'fetch', async () => Response.json(body))
+  for (const games of [[null], [{ id: 42 }], [game, game], [{ ...game, minutes: -1 }], {}]) {
+    body = { ...library, games }
+    await assert.rejects(request('guest-summary'), { category: 'format', status: 200 })
+  }
+  body = { ...library, games: null, warnings: ['unavailable'] }
+  await request('summary')
+  assert.equal(records.at(-1).category, 'partial')
+  for (const [guest, configured, category] of [
+    ['true', true, 'format'],
+    [false, 'false', 'format'],
+    [false, true, 'paused'],
+    [false, false, 'configuration'],
+  ]) {
+    body = { ok: true, probe: true, configured, guest }
+    await assert.rejects(request('probe'), { category, probing: true })
+  }
+  assert.equal(retrySeconds('invalid'), 60)
+  assert.equal(retrySeconds('0'), 1)
+  assert.equal(retrySeconds('987654'), 86400)
+  assert.equal(retrySeconds('Thu, 01 Jan 1970 00:00:00 GMT'), 1)
 })

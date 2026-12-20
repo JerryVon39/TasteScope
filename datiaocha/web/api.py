@@ -122,6 +122,8 @@ def guest_profile():
         target = shared.digest(uid)
         shared.limit("guest-repeat:" + target, 1, 10)
         shared.limit("guest-target:" + target, 4)
+        if uid == current_app.extensions.get("steam_tool_id"):
+            raise AppError("无法读取该游戏库。", 403)
         with shared.exclusive("guest-summary:" + target, 65):
             return signed_result(summary(client, uid, guest=True), source)
 

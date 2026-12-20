@@ -4,6 +4,8 @@ import { mountAchievements, mountPreferences } from './taste-panels.js'
 
 import { states, steamScopes, steamStoreCandidates } from './stats.js'
 const paths = {
+  archive: 'M4 7V4h16v3H4Zm1 0v13h14V7m-9 5h4',
+  namecard: 'M3 5h18v14H3V5Zm5 4a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm-3 7q3-4 6 0m3-6h4m-4 4h3',
   upload: 'M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5',
   pad: 'M8 6h8c3 0 4 3 5 7l1 5a2.5 2.5 0 0 1-4 2l-4-4h-4l-4 4a2.5 2.5 0 0 1-4-2l1-5q1-7 5-7ZM6 11h4m-2-2v4m7-1h.2m2-2h.2',
   tv: 'M4 7h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V9q0-2 2-2Zm4 5v3m8-3v3M7 2l5 5 5-5',
@@ -74,6 +76,7 @@ document.addEventListener(
   true,
 )
 export function render(s) {
+  navListener?.abort()
   const root = document.querySelector('#dashboard')
   const { platform, data, stats, demo } = s
   const steam = platform === 'steam'
@@ -103,6 +106,7 @@ export function render(s) {
         )
         .join('')}</select>
       ${s.excludedApps.size ? `<button id="clearExclusions" data-steam-edit>清除 ${s.excludedApps.size} 项手动排除</button>` : ''}
+      <button type="button" id="manageClasses" data-steam-edit class="border">手动分类</button>
       <p class="note">${esc(stats.scopeNote)} ${esc(stats.classificationNote)} ${s.steamScope === 'games' ? '待分类应用也在范围外。' : ''}</p>
     </div>`
     : ''
@@ -114,13 +118,14 @@ export function render(s) {
  ${!steam ? `<select id="analysis" aria-label="分析范围">${options(states, s.scope)}</select>` : ''}
  ${!demo && canExtend ? `<button class="border" id="extend">${steam ? '补全分类与类型' : '补全更多标签'}</button>` : ''}
  <button class="border" id="transfer" hidden>导出 JSON</button>
+ <button class="border" id="openDuo" type="button">好友对比</button>
  <button class="border" id="openRecap">趣味回顾</button>
  <button class="border" id="sharePoster" type="button">分享海报</button>
  <button class="primary" id="export"><span data-icon="download"></span>导出报告</button></div></div>
  ${(data.warnings || []).map((x) => `<p class="note">${esc(x)}</p>`).join('')}
  ${data.sign ? `<details class="signature"><summary>个人签名</summary>${esc(data.sign)}</details>` : ''}
  ${steamSettings}
- <div class="metrics">${stats.metrics.map(([name, value, note], i) => `<article class="metric"><span><span data-icon="${iconSet[i]}"></span>${esc(name)}</span><strong>${esc(value)}</strong><small>${esc(note)}</small></article>`).join('')}</div>
+ <div class="metrics" id="reportOverview">${stats.metrics.map(([name, value, note], i) => `<article class="metric"><span><span data-icon="${iconSet[i]}"></span>${esc(name)}</span><strong>${esc(value)}</strong><small>${esc(note)}</small></article>`).join('')}</div>
  ${
    insights?.rows.length
      ? `<section class="card report-insights"><h3>数据解读</h3>
@@ -132,17 +137,22 @@ export function render(s) {
    .join('')}</div></section>`
      : ''
  }
+ <button class="open-discovery" id="openDiscover" type="button"><span data-icon="star"></span>
+   <strong>${steam ? '今天玩什么？' : '下一部看什么？'}</strong>
+   <span>探索收藏与跨平台共同题材</span><span data-icon="arrow"></span>
+ </button>
  <div id="reportAchievements"></div>
  ${steam ? '' : '<div id="reportPreferences"></div>'}
  <div id="reportCharts" class="report-charts"></div>
- <div class="panels">${stats.sections
+ <div class="panels" id="reportStats">${stats.sections
    .filter((section) => section.kind !== 'insights')
    .map(card)
    .join('')}</div>
- <section class="card full"><div class="head"><h3>${steam ? '应用库' : '动画收藏'}</h3><div class="tools"><input id="keyword" type="search" placeholder="搜索作品" value="${esc(s.keyword)}" aria-label="搜索作品">
+ <section class="card full" id="reportLibrary"><div class="head"><h3>${steam ? '应用库' : '动画收藏'}</h3><div class="tools"><input id="keyword" type="search" placeholder="搜索作品" value="${esc(s.keyword)}" aria-label="搜索作品">
  <select id="filter" aria-label="列表筛选">${options(steam ? ['全部应用', '启动过', '未启动', '时长未知'] : states, s.filter)}</select></div></div>
  ${steam ? `<label class="manage-apps"><input type="checkbox" id="manageApps" data-steam-edit ${s.manageApps ? 'checked' : ''}>显示范围外及仅有近期记录的应用</label>` : ''}
  <div id="list"></div></section>`
+  mountReportNav(root, steam)
   icons(root)
   mountAchievements(root.querySelector('#reportAchievements'), s)
   if (!steam) mountPreferences(root.querySelector('#reportPreferences'), s)
@@ -176,4 +186,46 @@ export function list(s) {
       .join('') +
     (count ? '' : '<p class="note">当前列表没有符合条件的应用或作品。</p>') +
     `<div class="pager"><button id="prev" ${s.page === 1 ? 'disabled' : ''}>上一页</button><span>${s.page} / ${pages} · 共 ${count} 项</span><button id="next" ${s.page === pages ? 'disabled' : ''}>下一页</button></div>`
+}
+
+let navListener
+function mountReportNav(root, steam) {
+  const destinations = [
+    ['reportOverview', '概览'],
+    ['reportAchievements', '成就'],
+    ...(!steam ? [['reportPreferences', '题材']] : []),
+    ['reportCharts', '图表'],
+    ['reportStats', '统计'],
+    ['reportLibrary', steam ? '应用库' : '收藏'],
+  ]
+  const bar = document.createElement('div')
+  bar.className = 'report-nav'
+  bar.setAttribute('role', 'navigation')
+  bar.setAttribute('aria-label', '报告章节')
+  bar.innerHTML =
+    destinations
+      .map(([id, label]) => '<button type="button" data-jump="' + id + '">' + label + '</button>')
+      .join('') + '<button type="button" data-jump="hero" aria-label="返回查询">↑</button>'
+  root.querySelector('.profile').after(bar)
+  bar.onclick = (event) => {
+    const dest = document.getElementById(event.target.dataset.jump)
+    if (!dest) return
+    dest.tabIndex = -1
+    dest.focus({ preventScroll: true })
+    dest.scrollIntoView({
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    })
+  }
+  const updateActive = () => {
+    let current = destinations[0][0]
+    for (const [id] of destinations)
+      if (document.getElementById(id).getBoundingClientRect().top <= 98) current = id
+    for (const btn of bar.children) {
+      if (btn.dataset.jump === current) btn.setAttribute('aria-current', 'location')
+      else btn.removeAttribute('aria-current')
+    }
+  }
+  navListener = new AbortController()
+  window.addEventListener('scroll', updateActive, { passive: true, signal: navListener.signal })
+  updateActive()
 }

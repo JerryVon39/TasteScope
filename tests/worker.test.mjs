@@ -219,6 +219,49 @@ test('CORS, personal Steam routes require login and service secrets', async (t) 
   assert.equal(f.calls.length, 0)
 })
 
+test('Connection diagnostics use an independent quota and no Steam calls', async (t) => {
+  const f = setup(t)
+  assert.equal((await f.post('/probe', { q: 'user' })).status, 400)
+  assert.equal((await f.post('/probe', {}, 'unexpected')).status, 400)
+  assert.equal((await f.post('/probe', {}, '', 'https://other.test')).status, 403)
+  for (let i = 0; i < 10; i++) {
+    const probe = await f.post('/probe')
+    assert.deepEqual(await probe.json(), { ok: true, probe: true, configured: true, guest: true })
+  }
+  const limited = await f.post('/probe')
+  assert.equal(limited.status, 429)
+  assert.equal(limited.headers.get('Retry-After'), '60')
+  assert.equal(f.calls.length, 0)
+  assert.equal((await f.post('/guest-summary', { q: uid })).status, 200)
+})
+
+test('Pausing guest access blocks outstanding tickets without affecting login', async (t) => {
+  const f = setup(t)
+  const guest = await (await f.post('/guest-summary', { q: uid })).json()
+  f.env.STEAM_GUEST_ENABLED = '0'
+  assert.equal((await (await f.post('/probe')).json()).guest, false)
+  assert.equal((await f.post('/guest-summary', {q: uid})).status, 503)
+  assert.equal((await f.post('/guest-genres', {ticket:guest.ticket,id:1})).status, 503)
+  assert.equal((await f.post('/summary', {}, await f.login())).status, 200)
+  delete f.env.STEAM_GUEST_ENABLED
+  f.env.STEAM_GUEST_API_KEY = 'unpaired'
+  assert.equal((await f.post('/guest-summary', {q:uid})).status, 503)
+})
+
+test('Optional tool identity prevents self lookup and fallback if a dedicated key disappears', async (t) => {
+  const f = setup(t)
+  f.env.STEAM_TOOL_ACCOUNT_ID=uid
+  assert.equal((await f.post('/guest-summary',{q:uid})).status,503)
+  f.env.STEAM_GUEST_OWNER_ID=uid
+  f.env.STEAM_GUEST_API_KEY='tool'
+  assert.equal((await f.post('/guest-summary',{q:'Example'})).status,403)
+  assert.equal(f.calls.length,1)
+  delete f.env.STEAM_GUEST_OWNER_ID
+  delete f.env.STEAM_GUEST_API_KEY
+  assert.equal((await f.post('/guest-summary',{q:uid})).status,503)
+  assert.equal(f.calls.length,1)
+})
+
 test('Guest aliases resolve before target throttling. Tickets are scoped to source and public top games', async (t) => {
   const f = setup(t, undefined, {recent: { games: [
     {appid: 1, playtime_2weeks: 10}, {appid: 55, name: 'unlisted', playtime_2weeks: 9},

@@ -1,8 +1,10 @@
 """测试静态站实际生成物与 /TasteScope/ 子目录，无真实网络依赖。"""
 
 import json
+import socket
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from http.client import HTTPResponse
 from pathlib import Path
 from threading import Thread
 from urllib.parse import parse_qs, urlparse
@@ -27,13 +29,22 @@ def is_cover_request(request):
 
 
 @pytest.fixture
-def static_page(browser, pages_site):
+def static_page(browser, pages_site, request):
     context = browser.new_context(accept_downloads=True)
     page = context.new_page()
     errors = []
+    failures = []
     calls = []
     page.set_default_timeout(5400)
     page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on(
+        "requestfailed",
+        lambda r: (
+            failures.append((urlparse(r.url).path, r.failure))
+            if r.url.startswith(pages_site)
+            else None
+        ),
+    )
 
     def route(r):
         url = r.request.url
@@ -84,10 +95,19 @@ def static_page(browser, pages_site):
         return send({"id": 234, "username": parsed.path.split("/")[-1], "nickname": "测试作者"})
 
     context.route("**/*", route)
-    page.goto(pages_site)
-    expect(page.locator("#mode")).to_contain_text("GitHub Pages")
-    yield page, calls
-    context.close()
+    try:
+        page.goto(pages_site)
+        expect(page.locator("#mode"), f"静态页启动失败 {failures} {errors}").to_contain_text(
+            "GitHub Pages"
+        )
+        yield page, calls
+    except Exception:
+        folder = Path(__file__).parent / "e2e" / "screenshots"
+        folder.mkdir(exist_ok=True)
+        page.screenshot(path=folder / (request.node.name + ".png"), timeout=3000)
+        raise
+    finally:
+        context.close()
     assert not errors
 
 
@@ -139,6 +159,26 @@ def test_windows_preview_launcher_keeps_fixed_port(monkeypatch, capsys):
         build_pages.main()
     assert ports == [3457]
     assert "127.0.0.1:3457" in capsys.readouterr().err
+
+
+def test_preview_accepts_burst_of_modules_before_first_handler():
+    # Model two tabs connecting while the server thread is waiting to be scheduled.
+    files = build_pages.site_files()
+    modules = [name for name in files if name.endswith(".js")][:12]
+    with build_pages.preview_server(files) as server, ExitStack() as clients:
+        waiting = []
+        for name in modules:
+            conn = clients.enter_context(socket.create_connection(server.server_address, timeout=3))
+            conn.sendall(f"GET {build_pages.PREFIX}{name} HTTP/1.0\r\n\r\n".encode())
+            waiting.append((name, conn))
+        server.timeout = 3
+        for _ in waiting:
+            server.handle_request()
+        for name, conn in waiting:
+            with HTTPResponse(conn) as response:
+                response.begin()
+                assert response.status == 200
+                assert response.read() == files[name]
 
 
 @pytest.mark.e2e
@@ -738,3 +778,157 @@ def test_login_messages(browser, fragment, notice):
         assert "untrusted" not in page.locator("#message").inner_text()
         assert page.url == base + "#steam"
         expect(page.locator("#logout")).to_be_hidden()
+
+
+def test_alternate_only_with_approved_https_origin():
+    main = "https://tastescope-steam.test.workers.dev"
+    for candidate in [
+        "http://api.example.org",
+        "https://api.example.org:8000",
+        "https://other.test",
+        "https://api.example.org/extra",
+    ]:
+        with pytest.raises(ValueError):
+            build_pages.site_files(main, alternate=candidate, approved_host="api.example.org")
+    site = build_pages.site_files(
+        main, alternate="https://api.example.org", approved_host="api.example.org"
+    )
+    assert b"https://api.example.org" in site["index.html"]
+    assert b"https://api.example.org" in site["js/runtime.js"]
+
+
+@pytest.mark.e2e
+def test_steam_connection_probe_and_safe_preview(browser):
+    from mimetypes import guess_type
+
+    site = "https://jerryvon39.github.io/TasteScope/"
+    relay = "https://tastescope-steam.test.workers.dev"
+    files = build_pages.site_files(
+        relay, alternate="https://api.example.org", approved_host="api.example.org"
+    )
+    calls = []
+    stage = "success"
+    with browser.new_context(permissions=["clipboard-read", "clipboard-write"]) as ctx:
+        p = ctx.new_page()
+        p.set_default_timeout(7000)
+        errors = []
+        p.on("pageerror", lambda e: errors.append(str(e)))
+
+        def serve(r):
+            url = urlparse(r.request.url)
+            if r.request.url.startswith(site):
+                name = url.path.removeprefix("/TasteScope/") or "index.html"
+                mime = "text/javascript" if name.endswith(".js") else guess_type(name)[0]
+                return r.fulfill(body=files[name], content_type=mime)
+            if not r.request.url.startswith(relay):
+                return r.abort()
+            calls.append(url.path)
+            assert not {"authorization", "cookie", "referer"}.intersection(r.request.headers)
+            headers = {
+                "Access-Control-Allow-Origin": "https://jerryvon39.github.io",
+                "Access-Control-Expose-Headers": "Retry-After",
+            }
+            if url.path == "/health":
+                if stage == "offline":
+                    return r.abort()
+                return r.fulfill(json={"ok": True, "configured": True}, headers=headers)
+            if url.path == "/probe":
+                assert r.request.post_data == "{}"
+                if stage == "probe-limited":
+                    return r.fulfill(status=429, headers={**headers, "Retry-After": "60"})
+                if stage == "invalid":
+                    return r.fulfill(
+                        body="<html>SECRET</html>", content_type="text/html", headers=headers
+                    )
+                return r.fulfill(
+                    json={"ok": True, "probe": True, "configured": True, "guest": True},
+                    headers=headers,
+                )
+            assert url.path == "/guest-summary"
+            if stage == "limited":
+                return r.fulfill(
+                    status=429, body="SECRET", headers={**headers, "Retry-After": "60"}
+                )
+            return r.fulfill(
+                json={
+                    "ok": True,
+                    "id": "76561198000000001",
+                    "name": "Sample Private",
+                    "games": [],
+                    "recent": [],
+                    "warnings": [],
+                },
+                headers=headers,
+            )
+
+        ctx.route("**/*", serve)
+        p.goto(site + "#steam")
+        expect(p.locator("#steamProbe")).to_be_visible()
+        assert calls == []
+        stage = "probe-limited"
+        p.select_option("#steamRoute", "auto")
+        p.fill("#q", "private-account")
+        p.click("#submit")
+        expect(p.locator("#message")).to_contain_text("连接检测过于频繁")
+        expect(p.locator("#steamProbe")).to_be_disabled()
+        expect(p.locator("#submit")).to_be_disabled()
+        expect(p.locator("#retry")).to_be_disabled()
+        assert calls == ["/health", "/probe"]
+        p.select_option("#steamRoute", "primary")
+        expect(p.locator("#submit")).to_be_enabled()
+        expect(p.locator("#retry")).to_be_enabled()
+        stage = "success"
+        p.click("#retry")
+        expect(p.locator("#message")).to_have_text("游戏库查询成功。")
+        assert calls == ["/health", "/probe", "/guest-summary"]
+        expect(p.locator("#steamProbe")).to_be_disabled()
+        p.reload()
+        calls.clear()
+        p.fill("#q", "private-account")
+        p.click("#submit")
+        expect(p.locator("#message")).to_have_text("游戏库查询成功。")
+        p.fill("#keyword", "my-filter")
+        stage = "limited"
+        p.fill("#q", "other-account")
+        p.click("#submit")
+        expect(p.locator("#message")).to_contain_text("上次的结果（Sample Private）")
+        expect(p.locator("#retry")).to_be_disabled()
+        for scenario, expected in [
+            ("offline", "GET 未通过"),
+            ("invalid", "POST 未通过"),
+            ("success", "连接检测通过"),
+        ]:
+            stage = scenario
+            p.click("#steamProbe")
+            expect(p.locator("#probeResult")).to_contain_text(expected)
+            expect(p.locator("#submit")).to_be_disabled()
+            expect(p.locator("#keyword")).to_have_value("my-filter")
+            expect(p.locator("#q")).to_have_value("other-account")
+        assert calls == ["/guest-summary"] * 2 + [
+            "/health",
+            "/health",
+            "/probe",
+            "/health",
+            "/probe",
+        ]
+        p.click("#probeDetails summary")
+        p.click("#copyProbe")
+        expect(p.locator("#copyNotice")).to_contain_text("已复制")
+        output = p.evaluate("navigator.clipboard.readText()")
+        assert "HTTP 429" in output and "HTTP 200" in output
+        assert not any(
+            s in output
+            for s in [
+                "other-account",
+                "private-account",
+                "Sample Private",
+                "76561198000000001",
+                "SECRET",
+                "http:",
+                "https:",
+                "my-filter",
+            ]
+        )
+        p.click("#bangumi")
+        expect(p.locator("#connectionPanel")).to_be_hidden()
+        assert not errors

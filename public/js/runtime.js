@@ -1,5 +1,10 @@
+import { steamFetch } from './steam-connection.js'
+export function steamTarget() {
+  return { health: '/api/health', probe: '/api/steam-probe', label: '同源服务', local: true }
+}
 // Python 本地及托管版本专用接口。
 export const pages = false
+export function setSteamRoute() {}
 export function requestCover(key, signal) {
   return fetch('/api/v3/bangumi/cover', {
     method: 'POST',
@@ -16,14 +21,19 @@ export async function health() {
   if (!res.ok) throw Error()
   return res.json()
 }
-export async function request(path, payload, signal) {
-  const resp = await fetch('/api/v3/' + path, {
+export async function request(path, payload, signal, record) {
+  const options = {
     method: 'POST',
     credentials: path.startsWith('steam/guest-') ? 'omit' : 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
     signal,
-  })
+  }
+  if (path.startsWith('steam/')) {
+    const stage = path === 'steam/summary' && payload.q ? 'local' : path.slice(6)
+    return steamFetch('/api/v3/' + path, options, stage, record)
+  }
+  const resp = await fetch('/api/v3/' + path, options)
   const data = await resp.json()
   if (!resp.ok || !data.ok) {
     const err = Error(data.error || '请求失败，请重试。')

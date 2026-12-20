@@ -175,7 +175,10 @@ test('Steam 近期榜补用库内累计时间，近期独有记录按已知启�
   }
   const stats = steamStats(data)
   assert.equal(stats.sections.find((s) => s.title === '最近两周').rows[0].cells[2], '累计 2 小时')
-  assert.deepEqual(stats.applicationEntries.map((entry) => entry.type), [1, 1, 3, 1])
+  assert.deepEqual(
+    stats.applicationEntries.map((entry) => entry.type),
+    [1, 1, 3, 1],
+  )
   assert.equal(data.recent[0].minutes, null)
   assert.equal(stats.scopedRecent[0].minutes, null)
 })
@@ -183,10 +186,14 @@ test('Steam 近期榜补用库内累计时间，近期独有记录按已知启�
 test('Bangumi 单侧分数无变化时不显示相关性，保留有效的零相关', () => {
   const getCorrelation = (scores, rates) => {
     const items = scores.map((score, i) => ({
-      type: 2, score, rate: rates[i % rates.length], tags: [], title: String(i),
+      type: 2,
+      score,
+      rate: rates[i % rates.length],
+      tags: [],
+      title: String(i),
     }))
-    return bangumiStats({ items, complete: true }).sections
-      .flatMap((s) => s.rows)
+    return bangumiStats({ items, complete: true })
+      .sections.flatMap((s) => s.rows)
       .find((r) => r.cells[0] === '评分走势相关性')
   }
   const scores = Array.from({ length: 12 }, (_, i) => 6 + (i % 2))
@@ -204,10 +211,11 @@ test('空的仅游戏快照不能把未知分类误报为可确认零增量', ()
   const empty = steamStats({ games: [], recent: [] }, 'games')
   assert.equal(empty.metrics[1][1], '0 小时')
   assert.equal(empty.metrics[2][1], '0 小时')
-  const compare = (fields, other = fields) => compareHistory(
-    historyRecord('steam', 'a', '2026-01-01', { scope: 'games', games: [], ...fields }),
-    historyRecord('steam', 'a', '2026-01-02', { scope: 'games', games: [], ...other }),
-  ).played.minutes
+  const compare = (fields, other = fields) =>
+    compareHistory(
+      historyRecord('steam', 'a', '2026-01-01', { scope: 'games', games: [], ...fields }),
+      historyRecord('steam', 'a', '2026-01-02', { scope: 'games', games: [], ...other }),
+    ).played.minutes
   assert.equal(compare({ unclassified: 5 }), null)
   assert.equal(compare({}, { unclassified: 0 }), null)
   assert.equal(compare({ unclassified: 0 }), 0n)
@@ -226,17 +234,24 @@ test('Steam 并列排名在解读、近期偏好和图表中一致', () => {
 
 test('仅补全已启动应用时不颁发探索者，收藏家三档均可在 30 款内达到', () => {
   const games = Array.from({ length: 500 }, (_, i) => ({
-    id: i + 1, title: String(i), minutes: i < 10 ? 5 : 0,
+    id: i + 1,
+    title: String(i),
+    minutes: i < 10 ? 5 : 0,
   }))
   const badge = (id, scope = 'all', excluded) =>
-    analyzeBadges({ platform: 'steam', stats: steamStats({ games, recent: [] }, scope, excluded) })
-      .badges.find((b) => b.id === id)
+    analyzeBadges({
+      platform: 'steam',
+      stats: steamStats({ games, recent: [] }, scope, excluded),
+    }).badges.find((b) => b.id === id)
   for (const app of steamStoreCandidates({ games })) app.appType = 'game'
   for (const scope of ['all', 'games', 'custom']) {
     assert.equal(badge('explorer', scope).value, null)
     assert.equal(badge('collector', scope).tier, 1)
   }
-  for (const [size, tier] of [[20, 2], [30, 3]]) {
+  for (const [size, tier] of [
+    [20, 2],
+    [30, 3],
+  ]) {
     for (const app of games.slice(0, size)) app.minutes = 5
     for (const app of steamStoreCandidates({ games })) app.appType = 'game'
     assert.equal(badge('collector').tier, tier)
@@ -248,7 +263,10 @@ test('仅补全已启动应用时不颁发探索者，收藏家三档均可在 3
 })
 
 test('仅游戏快照保留待分类数量，旧记录和未完成分类时不比较游戏净变化', () => {
-  const games = [{ id: 1, title: 'A', minutes: 60, appType: 'game' }, { id: 2, title: 'B', minutes: 0 }]
+  const games = [
+    { id: 1, title: 'A', minutes: 60, appType: 'game' },
+    { id: 2, title: 'B', minutes: 0 },
+  ]
   function snapshot(scope, day) {
     const data = { games, recent: [], id: '76561198000000001', name: 'Test', complete: true }
     const state = { platform: 'steam', data, steamScope: scope, stats: steamStats(data, scope) }
@@ -511,4 +529,216 @@ test('两份 50,000 条记录的快照保持准确，同一天重复保存同一
   })
   assert.equal(compareHistory(before, after).played.minutes, 25000n)
   assert.equal(compareHistory(before, { ...after, observedAt: before.observedAt }), null)
+})
+
+import { comparePair, comparisonSnapshot, comparisonSource, sortedRows } from '../public/js/duo-model.js'
+
+test('好友交集按 ID，口径不一致、空库、历史同账号和资料不全时隐藏比例', () => {
+  const report = (from, n) => ({
+    platform: 'steam',
+    scope: 'all',
+    complete: true,
+    items: Array.from({ length: n }, (_, i) => ({
+      id: from + i,
+      title: '同名',
+      minutes: i,
+      kind: 'game',
+    })),
+  })
+  const a = report(1, 100),
+    b = report(71, 80)
+  const pair = comparePair(a, b)
+  assert.equal(pair.rows.length, 30)
+  assert.equal(pair.metrics[1][1], '20%')
+  assert.equal(comparePair({ ...a, account: 'me' }, { ...b, account: 'me' }).metrics[1][1], '—')
+  assert.equal(comparePair(a, { ...b, scope: 'games' }).metrics[1][1], '—')
+  assert.equal(comparePair(a, { ...b, complete: false }).metrics[1][1], '—')
+  assert.equal(comparePair(report(1, 0), report(2, 0)).metrics[1][1], '—')
+  assert.equal(comparePair(a, report(101, 1)).metrics[1][1], '0%')
+  assert.equal(sortedRows(pair, 'one').length, 1)
+  b.items[0].minutes = null
+  assert.equal(sortedRows(comparePair(a, b), 'one').length, 0)
+  assert.equal(comparePair(report(1, 50000), report(2, 50000)).rows.length, 49999)
+  assert.throws(() => comparisonSnapshot({ platform: 'steam', games: null }))
+  const old = comparisonSnapshot({
+    platform: 'steam',
+    scope: 'games',
+    games: [{ id: 1, title: 'A', minutes: 0 }],
+  })
+  assert.equal(old.complete, false)
+  const partial = comparisonSource({
+    platform: 'steam',
+    data: { imported: true, complete: true },
+    stats: { scopedGames: [] },
+  })
+  assert.equal(partial.complete, false)
+})
+test('双人动画比较只取看过、交换分差符号，单侧未评不算零', () => {
+  const sample = (rate) =>
+    comparisonSnapshot({
+      platform: 'bangumi',
+      scope: 0,
+      items: [
+        { type: 2, id: '5', title: 'A', rate },
+        { type: 2, id: '6', title: 'B', rate: rate === 9 ? 10 : 0 },
+        { type: 1, id: '7', title: 'C', rate: 10 },
+      ],
+    })
+  const a = sample(9),
+    b = sample(6),
+    pair = comparePair(a, b)
+  assert.equal(pair.rows.length, 2)
+  assert.equal(pair.rows[0].diff, 3)
+  assert.equal(comparePair(b, a).rows[0].diff, -3)
+  assert.equal(pair.rows[1].diff, null)
+  assert.equal(sortedRows(pair, 'divided').length, 1)
+  assert.match(pair.note, /不足/)
+})
+
+import { trendRows } from '../public/js/trends.js'
+import { animeSuggestions, gameSuggestions, sharedInterests } from '../public/js/discover.js'
+
+test('手动分类同时更新库和近期记录，允许纠正预置软件', () => {
+  const app = { id: 365670, title: 'App', minutes: 60, recent: 10, appType: 'game' }
+  const data = { games: [app], recent: [app] }
+  const marked = steamStats(data, 'games', new Set(), new Map([[365670, 'game']]))
+  assert.equal(marked.scopedGames.length, 1)
+  assert.equal(marked.scopedRecent.length, 1)
+  assert.match(marked.classificationNote, /手动标记 1/)
+  assert.equal(steamStats(data, 'games').scopedGames.length, 0)
+  assert.equal(app.manualKind, undefined)
+})
+
+test('同范围历史去重，分类变化不当作新增，时长缺失保持缺口', () => {
+  const a = historyRecord('steam', 'a', '2026-01-01', {
+    scope: 'all',
+    games: [{ id: 1, kind: 'unknown', minutes: 100 }],
+  })
+  const b = historyRecord('steam', 'a', '2026-01-02', {
+    scope: 'all',
+    games: [
+      { id: 1, kind: 'game', minutes: null },
+      { id: 2, kind: 'software', minutes: 60 },
+    ],
+  })
+  const rows = trendRows([b, a, { ...b, scope: 'custom', excluded: [1] }, a, { ...b, key: 'other' }], a)
+  assert.equal(rows.length, 2)
+  assert.equal(rows[1].changes, 1)
+  assert.equal(rows[1].added, 1)
+  assert.equal(rows[1].removed, 0)
+  assert.equal(rows[1].hours, null)
+  const anime = historyRecord('bangumi', 'b', '2026-01-03', {
+    scope: 2,
+    items: [
+      { type: 2, rate: 0 },
+      { type: 1, rate: 8 },
+    ],
+  })
+  const [point] = trendRows([anime], anime)
+  assert.equal(point.watched, 1)
+  assert.equal(point.score, 8)
+})
+
+test('推荐不使用未知时长、工具和近期活动，回顾老游戏需要同一账号的有效历史', () => {
+  const games = [0, null, 600, 0, 0].map((minutes, i) => ({
+    id: i + 1,
+    minutes,
+    title: String(i),
+    appType: i === 3 ? 'software' : 'game',
+  }))
+  const data = { id: '76561198000000001', games, recent: [{ id: 5, recent: 9 }] }
+  const s = { platform: 'steam', observedAt: '2026-03-01T00:00:00Z', data, stats: steamStats(data) }
+  assert.deepEqual(
+    gameSuggestions(s, 'new').map((g) => g.id),
+    [1],
+  )
+  assert.deepEqual(gameSuggestions(s, 'return'), [])
+  const before = historyRecord('steam', data.id, '2026-01-01', { games })
+  assert.equal(gameSuggestions(s, 'return', [before])[0].id, 3)
+  assert.deepEqual(gameSuggestions(s, 'return', [{ ...before, key: 'steam:other' }]), [])
+  assert.deepEqual(gameSuggestions(s, 'return', [{ ...before, observedAt: undefined }]), [])
+})
+
+test('按看过题材推荐想看，跨平台匹配去重并排除无对应题材和未启动游戏', () => {
+  const items = [1, 2, 3, 4, 5].map((id) => ({
+    id,
+    title: String(id),
+    rate: id < 4 ? 9 : 0,
+    type: id < 4 ? 2 : 1,
+    tags: id === 5 ? ['校园'] : ['科幻', 'SF'],
+  }))
+  assert.deepEqual(
+    animeSuggestions(items).map((item) => item.id),
+    [4],
+  )
+  assert.deepEqual(animeSuggestions(items.slice(1)), [])
+  const varied = animeSuggestions([
+    ...items,
+    { ...items[3], id: 6 },
+    ...items.slice(0, 3).map((x) => ({ ...x, id: x.id + 6, rate: 7, tags: ['校园'] })),
+  ])
+  assert.deepEqual(
+    varied.map((item) => item.id),
+    [4, 5, 6],
+  )
+  const games = [
+    { id: 1, title: 'Game', minutes: 30, appType: 'game', genres: ['Sci-Fi', '科幻', 'RPG'] },
+    { id: 2, title: 'Never', minutes: 0, appType: 'game', genres: ['奇幻'] },
+  ]
+  const result = sharedInterests({ stats: steamStats({ games, recent: [] }) }, { data: { items } })
+  assert.equal(result.games, 1)
+  assert.equal(result.overlaps.length, 1)
+  assert.equal(result.overlaps[0].games.length, 1)
+  assert.equal(result.overlaps[0].anime.length, 3)
+})
+
+import { playtimeGini } from '../public/js/stats.js'
+test('时长基尼系数排除缺失、计入零时长，首播年代和制作公司均分附样本数', () => {
+  const index = (values) => playtimeGini(values.map((minutes) => ({ minutes })))
+  assert.equal(index([0, 0, null]), null)
+  assert.equal(index([0, 10, null]), 0.5)
+  assert.equal(index([4, 4, 4]), 0)
+  assert.equal(index([0, 0, 9]), 2 / 3)
+  const stats = bangumiStats({
+    complete: true,
+    items: [1, 2, 3].map((i) => ({
+      id: String(i),
+      title: 'Title',
+      rate: i + 6,
+      score: 7.1,
+      type: 2,
+      year: '2011',
+      tags: ['京阿尼', '京都动画'],
+    })),
+  })
+  for (const label of ['制作公司', '首播年代']) {
+    const section = stats.sections.find((s) => s.title === label + '与个人评分')
+    assert.equal(section.rows[0].cells[1], '8.00 分')
+    assert.equal(section.rows[0].cells[2], '3 部已评 / 3 部')
+  }
+})
+test('双人相关性仅用于充分且有变化的样本，近期榜使用独立记录', () => {
+  const src = (n, f) => ({
+    platform: 'bangumi',
+    items: Array.from({ length: n }, (_, i) => ({ id: i, title: 'A', rate: f(i) })),
+  })
+  assert.match(
+    comparePair(
+      src(10, (i) => i + 1),
+      src(10, (i) => 10 - i),
+    ).note,
+    /-1.00/,
+  )
+  assert.doesNotMatch(
+    comparePair(
+      src(10, (i) => i + 1),
+      src(10, () => 9),
+    ).note,
+    /相关系数/,
+  )
+  const game = { id: 3, title: 'A', minutes: 130, recent: 9 }
+  const left = comparisonSnapshot({ platform: 'steam', games: [game], recent: null })
+  const right = comparisonSnapshot({ platform: 'steam', games: [game], recent: [game] })
+  assert.equal(sortedRows(comparePair(left, right), 'recent').length, 0)
+  assert.equal(sortedRows(comparePair(right, right), 'recent').length, 1)
 })

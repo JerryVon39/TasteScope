@@ -2,9 +2,20 @@
 
 [打开 TasteScope](https://jerryvon39.github.io/TasteScope/) · [Steam 文件分析](https://jerryvon39.github.io/TasteScope/#steam)
 
-正式站提供浏览器直连 Bangumi、Steam 官方身份验证和游戏库文件分析。Steam 登录查询、Bangumi 备用线路及导出时的 Bangumi 封面转发使用 Cloudflare Workers。静态资源与 JSON 导入不依赖 Flask、Redis 或 Vercel。Python 本地完整版保留直接查询两个平台的能力。
+正式站提供浏览器直连 Bangumi、Steam 免登录查询、官方身份验证和游戏库文件分析。Steam 登录查询、Bangumi 备用线路及导出时的 Bangumi 封面转发使用 Cloudflare Workers。静态资源与 JSON 导入不依赖 Flask、Redis 或 Vercel。Python 本地完整版保留直接查询两个平台的能力。
 
-![Steam 数据导入](report-previews/pages-steam.png)
+![本地模拟的托管版 Steam 入口](report-previews/steam-pages-dev.png)
+
+## Steam 连接检测与可选线路
+
+v5.0 在受支持的托管来源显示「检测连接」。先读取服务状态，再提交不含账号的空对象，检查浏览器能否读到 POST 响应。连接检测通过后仍需实际查询才能确认游戏库可读。诊断面板可展开预览再复制。只有本人登录查询携带会话，访客查询与检测均不携带会话。
+
+默认只有主线路。如有已验证的自有域名，先将它绑定到同一个 Worker 和限流对象，再在 `pages/config.json` 同时填写 `steamAlternate` 和 `approvedSteamHost`。例如前者为 `https://steam.example.org`，后者为 `steam.example.org`。两者要严格对应，不允许路径、端口或查询参数。构建器据此生成固定的连接来源列表。配置文件本身无法证明域名所有权和后端一致性，实际启用前需单独核对。
+
+- 默认选择主线路。备用入口只用于访客和对应的商店补全。登录、授权码交换、本人请求和退出始终使用主线路。
+- 选用自动检测时，仅在尚未提交账号且探测发生网络错误、超时或正文中断时尝试备用线路。HTTP 错误、取消及已经提交的账号请求均不会自动重发。
+- 诊断 429 只限制检测和需要检测的自动选线。手动选线仍遵守同一访客配额。切换线路不会清除查询倒计时，已打开报告继续沿原线路补全。
+- 未配置备用域名时隐藏线路选择。移除这两个可选字段并重新构建即可恢复单入口。预览服务器不连接正式 Worker。
 
 ## 在本机试用
 

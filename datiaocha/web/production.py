@@ -60,10 +60,16 @@ def create_public_app(env=None, *, store=None):
     app = _base_app(settings, local=False, public=True)
     # 保留原有的访客功能启用条件，选用密钥时不依赖查询目标。
     guest_key = env.get("STEAM_GUEST_API_KEY", "").strip()
-    if guest_key and valid_steam_id(env.get("STEAM_GUEST_OWNER_ID")):
-        app.extensions["guest_key"] = guest_key
-    elif valid_steam_id(env.get("STEAM_KEY_OWNER_ID")):
-        app.extensions["guest_key"] = settings.api_key
+    dedicated = bool(guest_key or env.get("STEAM_GUEST_OWNER_ID"))
+    owner = env.get("STEAM_GUEST_OWNER_ID" if dedicated else "STEAM_KEY_OWNER_ID")
+    tool_id = env.get("STEAM_TOOL_ACCOUNT_ID")
+    if (
+        env.get("STEAM_GUEST_ENABLED") != "0"
+        and valid_steam_id(owner)
+        and (not tool_id or owner == tool_id)
+    ):
+        app.extensions["guest_key"] = guest_key if dedicated else settings.api_key
+        app.extensions["steam_tool_id"] = tool_id
     app.config.update(
         SECRET_KEY=secret,
         SITE_URL=site,
@@ -91,6 +97,10 @@ def create_public_app(env=None, *, store=None):
             raise AppError("验证信息过长。", 400)
         if request.method == "POST" or request.blueprint == "steam_auth":
             source = shared.source()
+            if request.endpoint == "steam_probe":
+                shared.limit("probe:" + source, 10)
+                shared.limit("probe-total", 240)
+                return
             shared.limit("ip:" + source, 120)
             if request.blueprint == "steam_auth":
                 shared.limit("login:" + source, 12)

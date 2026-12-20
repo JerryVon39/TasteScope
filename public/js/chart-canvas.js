@@ -292,7 +292,8 @@ export function drawChart(spec, images = new Map()) {
 }
 
 // Only send a public Bangumi cover key. Account data and URL parameters stay in the browser.
-const coverPath = /^\/pic\/cover\/[lcmsg]\/([a-f0-9]{2}\/[a-f0-9]{2}\/[1-9]\d{0,9}(?:_[A-Za-z0-9]{1,32})?\.jpg)$/
+const coverPath =
+  /^\/pic\/cover\/[lcmsg]\/([a-f0-9]{2}\/[a-f0-9]{2}\/[1-9]\d{0,9}(?:_[A-Za-z0-9]{1,32})?\.jpg)$/
 
 export async function loadCover(source, signal) {
   let url
@@ -314,7 +315,12 @@ export async function loadCover(source, signal) {
         if (res) {
           if (!res.ok) return null
           const blob = await res.blob()
-          if (!['image/jpeg', 'image/png', 'image/webp'].includes(blob.type)) return null
+          if (
+            !['image/jpeg', 'image/png', 'image/webp'].includes(
+              blob.type.split(';')[0].trim().toLowerCase(),
+            )
+          )
+            return null
           const image = await createImageBitmap(blob)
           if (!signal.aborted) return image
           image.close()
@@ -382,7 +388,6 @@ function encodeChart(spec, images) {
   let image = surface.toDataURL()
   if (image.length > 1_800_000) image = surface.toDataURL('image/jpeg', 0.84)
   const rows = spec.rows.slice(0, 80)
-  const note =
-    spec.rows.length > rows.length ? spec.note + ` 明细显示前 ${rows.length} 条。` : spec.note
+  const note = spec.rows.length > rows.length ? spec.note + ` 明细显示前 ${rows.length} 条。` : spec.note
   return { title: spec.title, note, rows, image, aspect: surface.width / surface.height }
 }

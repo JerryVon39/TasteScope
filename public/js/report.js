@@ -76,7 +76,7 @@ export function documentModel(state, range, anonymous) {
   const report = {
     name: anonymous ? '匿名报告' : data.name,
     caption: `${anonymous && platform === 'steam' ? 'Steam 游戏报告' : caption} · ${state.timestamp}`,
-    source: `TasteScope · 大调查 v4.1.1 · ${state.demo ? (data.asOf ? '公开示例快照 · ' + data.asOf : '导入示例') : data.source || 'Steam Web API'} · 仅供个人参考`,
+    source: `TasteScope · 大调查 v5.0.0 · ${state.demo ? (data.asOf ? '公开示例快照 · ' + data.asOf : '导入示例') : data.source || 'Steam Web API'} · 仅供个人参考`,
     sections,
   }
   return { platform, id: anonymous ? '' : data.id, report }

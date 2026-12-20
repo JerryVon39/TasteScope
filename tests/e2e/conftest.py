@@ -102,15 +102,69 @@ def site(tmp_path, monkeypatch, request):
     httpd.server_close()
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    report = outcome.get_result()
+    if report.when == "call":
+        item.ui_failed = report.failed
+
+
 @pytest.fixture
-def page(site, browser):
-    context = browser.new_context(viewport={"width": 1280, "height": 900}, accept_downloads=True)
-    p = context.new_page()
-    errors = []
-    p.on("pageerror", lambda e: errors.append(str(e)))
-    p.set_default_timeout(6000)
-    p.goto(site[0])
-    p.wait_for_selector("#mode:not(:empty)")
-    yield p
-    context.close()
-    assert not errors
+def page(site, browser, request):
+    from contextlib import suppress
+    from pathlib import Path
+
+    with browser.new_context(
+        viewport={"width": 1280, "height": 900}, accept_downloads=True
+    ) as context:
+        # External artwork must not change timing or add a network dependency to local UI tests.
+        context.route("https://**/*", lambda r: r.abort())
+        p = context.new_page()
+        errors = []
+        failures = []
+        downloads = []
+        p.on("pageerror", lambda e: errors.append(str(e)))
+        p.on(
+            "requestfailed",
+            lambda r: (
+                failures.append((r.url.split("?")[0], r.failure))
+                if r.url.startswith(site[0])
+                else None
+            ),
+        )
+        p.on("download", lambda d: downloads.append(d.suggested_filename))
+        p.set_default_timeout(8000)
+        ready = False
+        try:
+            p.goto(site[0])
+            p.wait_for_selector("#mode:not(:empty)")
+            ready = True
+            yield p
+        finally:
+            if not ready or getattr(request.node, "ui_failed", False) or errors:
+                with suppress(Exception):
+                    folder = Path(__file__).parent / "screenshots"
+                    folder.mkdir(exist_ok=True)
+                    image = folder / (request.node.name + ".png")
+                    p.screenshot(path=str(image), timeout=3000)
+                    flags = p.evaluate("""()=>({
+                        startup: document.querySelector('#mode')?.textContent,
+                        size: document.querySelector('#shareSize')?.value,
+                        waiting: document.querySelector('#shareDownload')?.disabled,
+                        previewReady: !document.querySelector('#download')?.disabled,
+                        viewport:[innerWidth,innerHeight]
+                    })""")
+                    print(
+                        "UI state",
+                        flags,
+                        "downloads",
+                        downloads,
+                        "requests",
+                        failures,
+                        "errors",
+                        errors,
+                        "screenshot",
+                        image,
+                    )
+        assert not errors

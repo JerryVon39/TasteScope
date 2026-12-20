@@ -5,6 +5,8 @@ export const shareSizes = {
 }
 
 const themes = {
+  sky: { bg: '#dceefe', panel: '#f5faff', ink: '#112c54', muted: '#425d80', accent: '#2557ae' },
+  mint: { bg: '#cceae1', panel: '#f4fffb', ink: '#0a3430', muted: '#395f5c', accent: '#06665d' },
   night: { bg: '#0d152a', panel: '#172644', ink: '#f6f8ff', muted: '#b3c5e1', accent: '#a5bdff' },
   rose: { bg: '#2b162c', panel: '#432640', ink: '#fff4f8', muted: '#e8bfd4', accent: '#ffabce' },
   paper: { bg: '#ebe7dc', panel: '#fffbf1', ink: '#20292a', muted: '#4d605d', accent: '#356c66' },
@@ -176,6 +178,36 @@ function paintQR(ctx, x, y) {
   )
 }
 
+function grid(ctx, report, area, palette, accent, images) {
+  const { x, y, w, h } = area
+  const gap = 12
+  const tileWidth = (w - gap * 2) / 3
+  const tileHeight = (h - gap * 2) / 3
+  for (let index = 0; index < 9; index++) {
+    const item = report.works[index]
+    const left = x + (index % 3) * (tileWidth + gap)
+    const top = y + Math.floor(index / 3) * (tileHeight + gap)
+    box(ctx, left, top, tileWidth, tileHeight, palette.panel)
+    const art = images.get(item?.image)
+    if (art) picture(ctx, art, left, top, tileWidth, tileHeight - 74)
+    else
+      text(
+        ctx,
+        String(index + 1).padStart(2, '0'),
+        left + 18,
+        top + (tileHeight - 74) / 2 + 20,
+        56,
+        accent,
+        tileWidth - 36,
+        800,
+      )
+    if (item) {
+      text(ctx, item.title, left + 14, top + tileHeight - 43, 25, palette.ink, tileWidth - 28, 750)
+      text(ctx, item.detail, left + 14, top + tileHeight - 13, 19, palette.muted, tileWidth - 28)
+    }
+  }
+}
+
 export function drawShare(canvas, model, images = new Map()) {
   const [width, height] = shareSizes[model.size]
   if (canvas.width !== width) canvas.width = width
@@ -196,6 +228,12 @@ export function drawShare(canvas, model, images = new Map()) {
   const h = (contentHeight - (rows - 1) * gap) / rows
 
   box(ctx, 0, 0, width, height, palette.bg)
+  if (model.background) {
+    ctx.save()
+    ctx.globalAlpha = 0.28
+    picture(ctx, model.background, 0, 0, width, height)
+    ctx.restore()
+  }
   box(ctx, 0, 0, width, 12, accent)
   ctx.save()
   ctx.translate(width - 152, 130)
@@ -211,7 +249,7 @@ export function drawShare(canvas, model, images = new Map()) {
   text(ctx, 'TASTESCOPE', margin, 99, 28, palette.muted, 400, 800)
   text(
     ctx,
-    count === 2 ? '兴趣名片' : '我的兴趣剪影',
+    model.grid ? '我的作品九宫格' : count === 2 ? '兴趣名片' : '我的兴趣剪影',
     margin,
     195,
     79,
@@ -220,11 +258,25 @@ export function drawShare(canvas, model, images = new Map()) {
     750,
   )
   const platforms = model.reports.map((report) => sharePlatforms[report.platform]).join(' × ')
-  text(ctx, platforms, margin, 240, 27, palette.muted, contentWidth - 170)
+  const gridInfo = model.grid
+    ? [model.reports[0].name, model.reports[0].demo ? '示例' : '', model.reports[0].scope]
+        .filter(Boolean)
+        .join(' · ')
+    : ''
+  text(
+    ctx,
+    platforms + (gridInfo ? ' · ' + gridInfo : ''),
+    margin,
+    240,
+    27,
+    palette.muted,
+    contentWidth - 170,
+  )
   model.reports.forEach((report, index) => {
     const x = margin + (portrait ? 0 : index * (w + gap))
     const y = contentY + (portrait ? index * (h + gap) : 0)
-    paintPlatform(ctx, report, { x, y, w, h }, palette, accent, images)
+    if (model.grid) grid(ctx, report, { x, y, w, h }, palette, accent, images)
+    else paintPlatform(ctx, report, { x, y, w, h }, palette, accent, images)
   })
   const footerLimit = contentWidth - (model.qr ? 145 : 0)
   box(ctx, margin, height - 117, footerLimit, 2, accent)

@@ -88,6 +88,16 @@ for (const [category, labels] of Object.entries({ topics, forms, sources, studio
   }
 }
 
+export function topicLabels(tags = []) {
+  const found = new Set()
+  for (const tag of tags) {
+    if (typeof tag !== 'string') continue
+    const match = taxonomy.get(key(tag))
+    if (match?.category === 'topics') found.add(match.label)
+  }
+  return [...found]
+}
+
 const group = (name) => ({ name, count: 0, watched: 0, rated: 0, paired: 0, total: 0, difference: 0 })
 const categories = { forms: '作品形式', sources: '改编来源', studios: '制作公司', decades: '首播年代' }
 const minimumRatings = 3

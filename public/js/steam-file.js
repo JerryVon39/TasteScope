@@ -42,6 +42,7 @@ function cleanGames(list, raw = false) {
     }
     if (!raw && typeof game.appType === 'string' && /^[a-z_]{1,24}$/.test(game.appType))
       entry.appType = game.appType
+    if (!raw && ['game', 'software'].includes(game.manualKind)) entry.manualKind = game.manualKind
     if (!raw && typeof game.cover === 'string' && game.cover.length <= 512) entry.cover = game.cover
     return entry
   })
@@ -56,6 +57,7 @@ export function snapshotJSON(data, { demo = false } = {}) {
     version: 1,
     demo,
     exportedAt: new Date().toISOString(),
+    ...(data.libraryScope ? { libraryScope: data.libraryScope } : {}),
     ...(data.incompleteClassification === true ? { incompleteClassification: true } : {}),
     ...(data.incompleteRecentClassification === true ? { incompleteRecentClassification: true } : {}),
     games: cleanGames(data.games),
@@ -114,6 +116,7 @@ export function parseSteamJSON(content) {
     warnings,
     complete: warnings.length === 0,
     imported: true,
+    libraryScope: raw || doc.libraryScope === 'all' ? 'all' : 'unknown',
     incompleteClassification: !raw && doc.incompleteClassification === true,
     incompleteRecentClassification: !raw && doc.incompleteRecentClassification === true,
     source: 'Steam JSON · 本地导入',

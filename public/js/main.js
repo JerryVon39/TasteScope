@@ -1,5 +1,17 @@
-import { pages, request, authRequest, health, loginURLAllowed } from './runtime.js'
+import { connectionUI } from './steam-connection.js'
+import {
+  pages,
+  request,
+  authRequest,
+  health,
+  loginURLAllowed,
+  steamTarget,
+  setSteamRoute,
+} from './runtime.js'
 import { snapshotJSON, readSteamFile } from './steam-file.js'
+import { openDiscovery } from './discover.js'
+import { openDuo } from './duo.js'
+import { openClasses, readClasses } from './library-tools.js'
 import { openHistory } from './history.js'
 import { openRecap } from './recap.js'
 import { openShare } from './share.js'
@@ -28,6 +40,13 @@ let state,
   snapshot,
   revision = 0
 const frame = document.querySelector('iframe')
+const diagnostics = connectionUI(steamTarget, () => config.version, retryLabel)
+$('steamRoute').hidden = !steamTarget()?.alternate
+$('steamRoute').onchange = () => {
+  diagnostics.cancel()
+  setSteamRoute($('steamRoute').value)
+  retryLabel()
+}
 const themePreference = {
   read() {
     try {
@@ -63,11 +82,11 @@ icons()
 applyTheme()
 
 async function api(path, payload, signal) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), path === 'steam/guest-summary' ? 80000 :
-    path === 'steam/summary' ? 65000 : 24000)
-  const cancel = () => controller.abort()
   signal?.throwIfAborted()
+  const controller = new AbortController()
+  const timeout = path === 'steam/guest-summary' ? 80000 : path === 'steam/summary' ? 65000 : 24000
+  const timer = setTimeout(() => controller.abort(new DOMException('Timeout', 'TimeoutError')), timeout)
+  const cancel = () => controller.abort()
   signal?.addEventListener('abort', cancel)
   try {
     const bangumi = pages && path.startsWith('bangumi/')
@@ -75,6 +94,7 @@ async function api(path, payload, signal) {
       path,
       bangumi ? { ...payload, mode: $('bangumiRoute').value } : payload,
       controller.signal,
+      diagnostics.record,
     )
     controller.signal.throwIfAborted()
     if (bangumi && data.route) {
@@ -83,10 +103,15 @@ async function api(path, payload, signal) {
     }
     return data
   } catch (e) {
+    if (e.probing && e.wait) {
+      // Auto routing was stopped before any account was submitted.
+      diagnostics.limit(e.wait)
+      e.wait = 0
+    }
     if (path.startsWith('steam/guest-') && e.status) e.guest = true
     if (e.name === 'AbortError') throw Error('请求超时，请检查网络或稍后重试。')
     if (pages && path.startsWith('steam/') && (e instanceof TypeError || e instanceof SyntaxError))
-      throw Error('Steam 在线服务连接失败，请稍后再试或导入 JSON。')
+      throw Error('浏览器未取得可读响应。请检测连接，或导入 JSON。')
     if (e instanceof TypeError || e instanceof SyntaxError)
       throw Error(
         pages
@@ -107,18 +132,20 @@ function retryLabel() {
   const now = Date.now()
   const remaining = Math.ceil(((state.retryAt || 0) - now) / 1000)
   const online = config.public && state.platform === 'steam'
-  const guestWait = online && steamWait.guest > now
+  const guestUntil = Math.max(steamWait.guest, diagnostics.autoWait)
+  const guestWait = online && guestUntil > now
   const personalWait = online && steamWait.personal > now
-  $('retry').disabled = remaining > 0
+  $('retry').disabled = remaining > 0 || (online && state.retryProbe && diagnostics.autoWait > now)
   $('bangumiRoute').disabled = !!job || !!probe || remaining > 0
   $('bangumiProbe').disabled = !!job || !!probe || remaining > 0
   $('submit').disabled = !!job || (online ? loggingOut || guestWait : remaining > 0)
   $('identityAction').disabled = loggingOut || !!job || personalWait || !config.steam
-  if ($('extend')) $('extend').disabled = !!job ||
-    (online ? (state.data.guest ? guestWait : personalWait) : remaining > 0)
+  if ($('extend'))
+    $('extend').disabled =
+      !!job || (online ? (state.data.guest ? steamWait.guest > now : personalWait) : remaining > 0)
   if (online && config.steamGuest)
     $('searchLabel').textContent = guestWait
-      ? `等待 ${Math.ceil((steamWait.guest - now) / 1000)} 秒`
+      ? `等待 ${Math.ceil((guestUntil - now) / 1000)} 秒`
       : '查询游戏库'
   $('retry').textContent = remaining > 0 ? `等待 ${remaining} 秒` : '重试'
   if (remaining > 0 || guestWait || personalWait) timer = setInterval(retryLabel, 1000)
@@ -133,13 +160,24 @@ function status(message = '', again = null, wait = 0) {
   retryLabel()
   $('q').readOnly = !!job
   $('chooseFile').disabled = !!job
+  $('steamRoute').disabled = !!job
   $('openHistory').disabled = !!job
-  for (const id of ['export', 'analysis', 'transfer', 'openRecap', 'sharePoster', 'openShareCard'])
+  for (const id of [
+    'export',
+    'analysis',
+    'transfer',
+    'openDuo',
+    'openDiscover',
+    'openRecap',
+    'sharePoster',
+    'openShareCard',
+  ])
     if ($(id)) $(id).disabled = !!job
   state.steamEditingDisabled = !!job
   for (const control of document.querySelectorAll('[data-steam-edit]')) control.disabled = !!job
 }
 function stop() {
+  diagnostics.cancel()
   if (probe) {
     probe.abort()
     probe = null
@@ -166,6 +204,7 @@ async function run(action) {
   } catch (e) {
     if (token !== job) return
     job = null
+    state.retryProbe = Boolean(e.probing)
     if (config.public && state.platform === 'steam' && e.wait)
       steamWait[e.guest ? 'guest' : 'personal'] = Date.now() + e.wait * 1000
     if (e.status === 401 && !e.guest && config.public && state.platform === 'steam') {
@@ -179,7 +218,7 @@ async function run(action) {
       token.search && before === state
         ? state.demo
           ? ' 下方是示例报告。'
-          : ' 下方仍是上次的结果。'
+          : ' 下方仍是上次的结果（' + state.data.name + '）。'
         : ''
     status(e.message + suffix, token.retry ? () => run(token.retry) : null, e.wait || 0)
   }
@@ -223,7 +262,7 @@ function update() {
   const { data, platform, scope } = state
   const steam = platform === 'steam'
   state.stats = steam
-    ? steamStats(data, state.steamScope, state.excludedApps)
+    ? steamStats(data, state.steamScope, state.excludedApps, state.manualClasses)
     : bangumiStats(data, scope)
   state.achievements = analyzeBadges(state)
   state.caption = steam
@@ -241,7 +280,11 @@ function update() {
   render(state)
   if ($('transfer'))
     $('transfer').hidden = !(
-      config.local && steam && !state.demo && !data.imported && (data.games || data.recent)
+      config.local &&
+      steam &&
+      !state.demo &&
+      !data.imported &&
+      (data.games || data.recent)
     )
   if (job) status($('message').textContent)
   else retryLabel()
@@ -274,6 +317,9 @@ function setData(platform, data, demo = false, previousSteam = null) {
     demo,
     scope: 2,
     storeMetadata,
+    manualClasses:
+      previousSteam?.manualClasses ??
+      (platform === 'steam' && !demo && !data.imported ? readClasses() : new Map()),
     steamScope: previousSteam?.steamScope ?? 'all',
     excludedApps: previousSteam?.excludedApps ?? new Set(),
     manageApps: previousSteam?.manageApps ?? false,
@@ -291,6 +337,9 @@ function selectedPlatform() {
   return pages || location.hash === '#bangumi' ? 'bangumi' : 'steam'
 }
 function switchPlatform(reset = false) {
+  if ($('discoverDialog').open) $('discoverDialog').close()
+  if ($('classDialog').open) $('classDialog').close()
+  if ($('duoDialog').open) $('duoDialog').close()
   if ($('preview').open) $('preview').close()
   if ($('recapDialog').open) $('recapDialog').close()
   if ($('shareDialog').open) $('shareDialog').close()
@@ -309,12 +358,14 @@ function switchPlatform(reset = false) {
   document.body.dataset.platform = platform
   for (const id of ['steam', 'bangumi']) $(id).toggleAttribute('aria-current', id === platform)
   $(platform).setAttribute('aria-current', 'page')
-  $('kicker').textContent = steam ? 'STEAM / PLAYTIME' : 'BANGUMI / ANIME'
-  $('headline').innerHTML = steam ? '你的时间，都花在<em>哪款游戏</em>？' : '你最偏爱<em>哪类动画</em>？'
+  $('kicker').textContent = steam ? 'STEAM   /   游戏时光' : 'BANGUMI   /   动画收藏'
+  $('headline').innerHTML = steam
+    ? '你的游戏时间，<br><em>都去了哪里？</em>'
+    : '你的动画世界，<br><em>是什么样子？</em>'
   $('q').placeholder = steam ? 'SteamID64 或主页链接' : 'Bangumi 用户名、ID 或主页链接'
   $('q').value = ''
   $('hint').textContent = steam
-    ? '仅查询公开资料 · 请在 Steam 隐私设置中公开游戏详情'
+    ? '支持自定义名称 · 请在 Steam 隐私设置中公开游戏详情'
     : '仅统计公开的动画收藏 · 请使用唯一用户名或数字 ID'
   accessView()
   const saved = tabs.get(platform)
@@ -340,6 +391,69 @@ window.addEventListener('hashchange', () => {
   if (state.platform !== selectedPlatform()) switchPlatform()
 })
 switchPlatform()
+function acceptPage(d, seen, page) {
+  // 先验证本页再入库，防止上游重排时拼出一份错误的完整报告。
+  const ids = new Set(page.items.map((item) => item.id))
+  const changed =
+    (d.total !== null && page.total !== d.total) ||
+    ids.size !== page.items.length ||
+    page.items.some((item) => seen.has(item.id)) ||
+    d.offset + page.items.length > page.total ||
+    (!page.items.length && page.total > d.offset)
+  if (changed) {
+    throw Error('分页数据不完整或收藏已变化，请重新查询。')
+  }
+  d.total = page.total
+  for (const item of page.items) {
+    d.items.push(item)
+    seen.add(item.id)
+  }
+  d.offset += page.items.length
+  d.complete = d.offset === d.total
+}
+
+async function lookupComparison(q, signal, progress) {
+  const { platform } = state
+  const until =
+    platform === 'steam' && config.public
+      ? Math.max(steamWait.guest, diagnostics.autoWait)
+      : state.retryAt
+  if (until > Date.now()) throw Error('请等待 ' + Math.ceil((until - Date.now()) / 1000) + ' 秒再查询。')
+  try {
+    let data, stats
+    if (platform === 'steam') {
+      const path = config.public ? 'steam/guest-summary' : 'steam/summary'
+      data = await api(path, { q }, signal)
+      signal.throwIfAborted()
+      if (!data.games) throw Error('未取得可对比的游戏库。')
+      // Only reuse in-memory Store lookups keyed by App ID, never the first player's library.
+      restoreSteamMetadata(data, state.storeMetadata)
+      data.complete = !data.warnings.length
+      stats = steamStats(data, 'all', new Set(), readClasses())
+    } else {
+      const profile = await api('bangumi/profile', { q }, signal)
+      data = { ...profile, items: [], offset: 0, total: null, complete: false }
+      const seen = new Set()
+      while (!data.complete) {
+        progress('读取收藏 · ' + data.offset + ' / ' + (data.total ?? '…'))
+        const page = await api('bangumi/collections', { q: data.username, offset: data.offset }, signal)
+        signal.throwIfAborted()
+        acceptPage(data, seen, page)
+        if (data.offset >= 50000 && !data.complete) break
+      }
+    }
+    return { platform, stats, data, observedAt: new Date().toISOString() }
+  } catch (error) {
+    if (!signal.aborted && error.wait) {
+      const next = Date.now() + error.wait * 1000
+      if (error.guest) steamWait.guest = next
+      else state.retryAt = next
+      retryLabel()
+    }
+    throw error
+  }
+}
+
 async function collect(signal) {
   const d = state.data
   const seen = new Set(d.items.map((x) => x.id))
@@ -348,25 +462,12 @@ async function collect(signal) {
     status(`正在读取动画收藏 · ${d.items.length} / ${d.total ?? '…'}`)
     const page = await api('bangumi/collections', { q: d.username, offset: d.offset }, signal)
     signal.throwIfAborted()
-    // 先验证本页再入库，防止上游重排时拼出一份错误的完整报告。
-    const ids = new Set(page.items.map((item) => item.id))
-    const changed =
-      (d.total !== null && page.total !== d.total) ||
-      ids.size !== page.items.length ||
-      page.items.some((item) => seen.has(item.id)) ||
-      d.offset + page.items.length > page.total ||
-      (!page.items.length && page.total > d.offset)
-    if (changed) {
+    try {
+      acceptPage(d, seen, page)
+    } catch (error) {
       job.retry = (next) => search('bangumi', d.query, next)
-      throw Error('分页数据不完整或收藏已变化，请重新查询。')
+      throw error
     }
-    d.total = page.total
-    for (const item of page.items) {
-      d.items.push(item)
-      seen.add(item.id)
-    }
-    d.offset += page.items.length
-    d.complete = d.offset === d.total
     if (d.complete) state.observedAt = new Date().toISOString()
     if (!d.complete && d.offset >= 50000) {
       job.retry = null
@@ -392,15 +493,26 @@ async function search(platform, q, signal) {
     const data = await api(guest ? 'steam/guest-summary' : 'steam/summary', q ? { q } : {}, signal)
     signal.throwIfAborted()
     const previousSteam =
-      !state.demo && !state.data.imported && Boolean(state.data.guest) === guest &&
-      data.id && data.id === state.data.id ? state : null
-    setData(platform, { ...data, guest, query: q, complete: !data.warnings.length }, false, previousSteam)
+      !state.demo &&
+      !state.data.imported &&
+      Boolean(state.data.guest) === guest &&
+      data.id &&
+      data.id === state.data.id
+        ? state
+        : null
+    setData(
+      platform,
+      { ...data, guest, query: q, complete: !data.warnings.length },
+      false,
+      previousSteam,
+    )
     await ready
     signal.throwIfAborted()
     if (config.autosave) {
       job.retry = autosave
       return autosave(signal)
     }
+    return data.games === null ? '本次未取得游戏库，请查看报告中的说明。' : '游戏库查询成功。'
   } else {
     const data = await api('bangumi/profile', { q }, signal)
     signal.throwIfAborted()
@@ -432,7 +544,11 @@ async function extend(signal) {
     status(`${steam ? '补全 Steam 应用分类与标签' : '补全条目标签'} · ${index + 1} / ${batch.length}`)
     try {
       const result = await (steam
-        ? api(d.guest ? 'steam/guest-genres' : 'steam/genres', { id: item.id, ticket: d.ticket }, signal)
+        ? api(
+            d.guest ? 'steam/guest-genres' : 'steam/genres',
+            { id: item.id, ticket: d.ticket, guestRoute: d.guestRoute },
+            signal,
+          )
         : api('bangumi/subject', { q: item.id }, signal))
       signal.throwIfAborted()
       if (steam) {
@@ -484,6 +600,13 @@ $('dashboard').addEventListener('click', (event) => {
   if (id === 'reset') switchPlatform(true)
   if (id === 'extend') run(extend)
   if (id === 'export') openPreview()
+  if (id === 'openDiscover' && !job)
+    openDiscovery(state, tabs.get(state.platform === 'steam' ? 'bangumi' : 'steam')?.state)
+  if (id === 'openDuo' && !job) {
+    const canQuery =
+      state.platform === 'bangumi' || (config.steam && (!(config.public || pages) || config.steamGuest))
+    openDuo(state, canQuery ? lookupComparison : null)
+  }
   if (id === 'sharePoster') startShare(state.platform)
   if (id === 'openRecap' && !job) {
     const report = state
@@ -504,6 +627,12 @@ $('dashboard').addEventListener('click', (event) => {
     list(state)
   }
   if (state.platform !== 'steam' || job) return
+  if (id === 'manageClasses') {
+    openClasses(state, (classes) => {
+      state.manualClasses = classes
+      update()
+    })
+  }
   if (id === 'clearExclusions') {
     state.excludedApps.clear()
     update()
@@ -655,6 +784,7 @@ $('save').onclick = async () => {
 }
 function accessView() {
   const steam = document.body.dataset.platform === 'steam'
+  $('steamConnection').hidden = !steam || !steamTarget()
   $('bangumiConnection').hidden = !pages || steam || !config.version
   $('bangumiRoute').querySelector('[value="relay"]').disabled = !config.bangumiRelay
   if (!probe) showLastRoute()
@@ -666,11 +796,11 @@ function accessView() {
   if (pages) {
     $('hint').textContent = steam
       ? '仅在本机解析 · 不上传文件 · 支持拖放，最大 20 MiB'
-      : 'Bangumi 官方 API · 仅统计公开动画收藏'
+      : '输入用户名、数字 ID 或主页链接，分析公开的动画收藏。'
   }
   if (!active) return
   $('hint').textContent = config.steamGuest
-    ? '免登录 · 支持 SteamID64、自定义名称和主页链接。仅限获授权的查询，游戏详情以服务端密钥可见范围为准。'
+    ? '支持自定义名称 · 仅限授权查询，结果取决于密钥权限'
     : '可通过 Steam 登录查询本人，或在本机导入 JSON。'
   $('steamInfo').textContent = !config.steam
     ? 'Steam 在线查询暂未开放，仍可导入 JSON。'
@@ -743,7 +873,7 @@ const ready = health()
       ? '已配置 Steam API Key。'
       : 'Steam 尚未配置。请按本地版使用说明配置密钥并重启。'
     const browserStorage =
-      '浏览器按站点保存主题偏好和你主动保存的历史快照。可在「历史快照」中导出或清理记录。'
+      '浏览器按站点保存主题、你选择记住的应用分类和主动保存的历史快照。可在「历史快照」中导出或清理记录。'
     $('privacy').textContent =
       `页面图片来自平台，嵌入报告或海报的 Bangumi 封面由本机服务读取。查询账号将发送至对应平台${info.mirror ? '，Bangumi 使用 api.bangumi.lol 镜像' : ''}。${browserStorage}${info.autosave ? 'Steam 查询会在本机自动保存摘要。' : '报告仅在你选择下载或保存时写入文件。'}`
     if (pages) {
@@ -766,7 +896,8 @@ const ready = health()
         $('privacy').textContent =
           'Steam 在线查询经 Cloudflare Workers。访客查询会发送输入的账号，并按来源和目标账号限流。JSON 在浏览器本地解析。Bangumi 可直连官方接口，也可经 Cloudflare 转发查询参数。'
         $('processing').textContent =
-          $('privacy').textContent + ' 登录会跳转 Steam 官方页面，站点不收集密码。页面图片来自各平台。启用封面后，嵌入报告或海报的 Bangumi 封面由 Cloudflare 转发，仅发送公开封面路径。'
+          $('privacy').textContent +
+          ' 登录会跳转 Steam 官方页面，站点不收集密码。页面图片来自各平台。启用封面后，嵌入报告或海报的 Bangumi 封面由 Cloudflare 转发，仅发送公开封面路径。'
         $('retention').textContent =
           browserStorage +
           '临时验证串保存在标签页，登录凭证只保存在当前页面内存。Cloudflare 处理登录和请求，保存限流摘要、一次性验证与会话标记，过期后定期清理。会话最长 1 小时，汇总配额最长 25 小时，公开游戏类型缓存 7 天。个人查询结果不写入服务端数据库。公开示例为经本人授权的固定快照，随仓库发布。'
@@ -821,6 +952,7 @@ function saveSteamFile(data, demo) {
     const stats = demo ? steamStats(data) : state.stats
     const json = snapshotJSON(
       {
+        libraryScope: demo ? 'all' : state.steamScope,
         games: stats.scopedGames,
         recent: stats.scopedRecent,
         incompleteClassification: !demo && state.steamScope === 'games' && stats.unclassified > 0,

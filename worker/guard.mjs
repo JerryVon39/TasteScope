@@ -33,11 +33,14 @@ export class Ledger {
     const counters = [['hour:', 90000]]
     if (guest) counters.push(['guest-hour:', 45000])
     for (const [prefix, limit] of counters) {
-      const total = this.sql.exec(
-        'SELECT COALESCE(SUM(value),0) AS n FROM leases WHERE key GLOB ? AND expires>?',
-        prefix + '*', now,
-      ).toArray()[0].n
-      if (total + cost > limit) return 3600 - now % 3600
+      const total = this.sql
+        .exec(
+          'SELECT COALESCE(SUM(value),0) AS n FROM leases WHERE key GLOB ? AND expires>?',
+          prefix + '*',
+          now,
+        )
+        .toArray()[0].n
+      if (total + cost > limit) return 3600 - (now % 3600)
     }
     for (const [prefix] of counters) {
       const key = prefix + hour
@@ -46,25 +49,32 @@ export class Ledger {
     return 0
   }
   reserve({ ip, action, session, user, cost }, now) {
+    if (action === 'probe') {
+      const wait = this.quota('probe-ip:' + ip, 1, 10, 60, now)
+      return { wait: wait || this.quota('probe-total', 1, 240, 60, now) }
+    }
     if (action === 'guest-summary') {
-      return { wait:
-        this.quota('guest-ip:' + ip, 1, 4, 60, now) ||
-        this.quota('guest-day:' + ip, 1, 40, 86400, now) ||
-        this.quota('guest-global', 1, 60, 60, now) ||
-        this.webBudget(cost, now, true)
+      return {
+        wait:
+          this.quota('guest-ip:' + ip, 1, 4, 60, now) ||
+          this.quota('guest-day:' + ip, 1, 40, 86400, now) ||
+          this.quota('guest-global', 1, 60, 60, now) ||
+          this.webBudget(cost, now, true),
       }
     }
     if (action === 'guest-target') {
-      return { wait:
-        this.quota('guest-repeat:' + user, 1, 1, 10, now) ||
-        this.quota('guest-target:' + user, 1, 4, 60, now)
+      return {
+        wait:
+          this.quota('guest-repeat:' + user, 1, 1, 10, now) ||
+          this.quota('guest-target:' + user, 1, 4, 60, now),
       }
     }
     if (action === 'guest-genres') {
-      return { wait:
-        this.quota('guest-store:' + ip, 1, 36, 60, now) ||
-        this.quota('guest-store-global', 1, 75, 60, now) ||
-        this.quota('genres', 1, 120, 60, now)
+      return {
+        wait:
+          this.quota('guest-store:' + ip, 1, 36, 60, now) ||
+          this.quota('guest-store-global', 1, 75, 60, now) ||
+          this.quota('genres', 1, 120, 60, now),
       }
     }
     if (action === 'bangumi') {

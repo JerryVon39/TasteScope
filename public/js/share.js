@@ -6,7 +6,6 @@ import { hours, states, steamScopes } from './stats.js'
 
 const $ = (id) => document.getElementById(id)
 const platforms = Object.keys(sharePlatforms)
-const maxWorks = 2
 
 function makeSource(state) {
   if (!state?.stats || (state.platform === 'bangumi' && state.data.total === null)) return null
@@ -71,17 +70,32 @@ export function openShare(available, current = null) {
   const preview = $('sharePreview')
   const caption = $('shareCaption')
   const downloadButton = $('shareDownload')
+  const nativeButton = $('shareNative')
+  const native = typeof navigator.share === 'function' && typeof navigator.canShare === 'function'
+  nativeButton.hidden = true
+  let preparedFile
+  let background
+  let backdropRevision = 0
+  let backdropPending = false
+  let maxWorks = 2
   const notice = $('shareStatus')
   const chooser = $('shareWorkPlatform')
   const search = $('shareSearch')
   const workList = $('shareWorkList')
   const images = new Map()
-  const selectedWorks = new Map(
+  const standardWorks = new Map(
     Array.from(sources, ([platform, source]) => {
       const first = source.works.keys().next().value
       return [platform, new Set(first === undefined ? [] : [first])]
     }),
   )
+  const gridWorks = new Map(
+    Array.from(sources, ([platform, source]) => [
+      platform,
+      new Set(Array.from(source.works.keys()).slice(0, 9)),
+    ]),
+  )
+  let selectedWorks = standardWorks
   let model
   let pending
   let imageKey = '[]'
@@ -91,6 +105,11 @@ export function openShare(available, current = null) {
   $('shareTitle').textContent = current ? '分享海报' : '综合名片'
   $('shareSize').value = current ? 'square' : 'landscape'
   $('shareTheme').value = 'night'
+  $('shareGrid').checked = false
+  $('shareFill').hidden = true
+  $('shareBackdrop').value = 'plain'
+  $('sharePhoto').hidden = $('sharePhotoHint').hidden = true
+  $('sharePhoto').value = ''
   $('shareCustomAccent').checked = false
   $('shareAccent').value = '#a5bdff'
   $('shareAnonymous').checked = true
@@ -164,8 +183,24 @@ export function openShare(available, current = null) {
   }
 
   function paint() {
+    nativeButton.hidden = true
+    preparedFile = null
     if (model.reports.length) drawShare(canvas, model, images)
     else canvas.width = 1
+    if (native && model.reports.length && !pending && !backdropPending) {
+      const version = drawing
+      canvas.toBlob((blob) => {
+        if (!blob || version !== drawing || !dialog.open) return
+        const file = new File([blob], 'TasteScope.png', { type: 'image/png' })
+        try {
+          if (!navigator.canShare({ files: [file] })) return
+        } catch {
+          return
+        }
+        preparedFile = file
+        nativeButton.hidden = false
+      })
+    }
   }
 
   function refresh() {
@@ -173,6 +208,7 @@ export function openShare(available, current = null) {
     saving = false
     const anonymous = $('shareAnonymous').checked
     const art = $('shareArt').checked
+    const grid = $('shareGrid').checked
     const awards = $('shareAwards').checked
     $('shareNamed').hidden = anonymous
     $('shareAccent').disabled = !$('shareCustomAccent').checked
@@ -185,7 +221,7 @@ export function openShare(available, current = null) {
       return {
         platform,
         name: anonymous ? '' : source.name,
-        avatar: !anonymous && art ? source.avatar : '',
+        avatar: !grid && !anonymous && art ? source.avatar : '',
         demo: source.demo,
         scope: source.scope,
         metrics: source.metrics,
@@ -196,6 +232,8 @@ export function openShare(available, current = null) {
     })
     model = {
       reports,
+      grid,
+      background,
       size: $('shareSize').value,
       theme: $('shareTheme').value,
       accent: $('shareCustomAccent').checked ? $('shareAccent').value : '',
@@ -219,31 +257,45 @@ export function openShare(available, current = null) {
         const controller = new AbortController()
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])
         pending = controller
-        Promise.all(missing.map(async (source) => [source, await loadCover(source, signal)])).then(
-          (loaded) => {
-            if (pending !== controller || controller.signal.aborted || !dialog.open) return
-            for (const [source, image] of loaded) {
-              if (image) images.set(source, image)
-            }
-            pending = null
-            paint()
-            downloadButton.disabled = saving
-            notice.textContent = loaded.some(([, image]) => !image) ? '部分图片不可用，已保留文字。' : ''
-          },
-        )
+        const queue = missing.values()
+        const loaded = []
+        async function collect() {
+          for (const source of queue) {
+            if (signal.aborted) break
+            const image = await loadCover(source, signal)
+            if (controller.signal.aborted) image?.close?.()
+            else loaded.push([source, image])
+          }
+        }
+        Promise.all(Array.from({ length: Math.min(4, missing.length) }, collect)).then(() => {
+          if (pending !== controller || controller.signal.aborted || !dialog.open) {
+            for (const [, image] of loaded) image?.close?.()
+            return
+          }
+          for (const [source, image] of loaded) {
+            if (image) images.set(source, image)
+          }
+          pending = null
+          paint()
+          downloadButton.disabled = saving || backdropPending
+          notice.textContent = missing.some((source) => !images.has(source))
+            ? '部分图片不可用，已保留文字。'
+            : ''
+        })
       }
     }
 
     preview.dataset.size = model.size
     canvas.hidden = !reports.length
     $('shareEmpty').hidden = Boolean(reports.length)
-    downloadButton.disabled = !reports.length || !!pending
+    downloadButton.disabled = !reports.length || !!pending || backdropPending
     const missingImage = sourcesToLoad.some((source) => !images.has(source))
-    notice.textContent = pending
-      ? '正在读取选中的图片…'
-      : missingImage
-        ? '部分图片不可用，已保留文字。'
-        : ''
+    notice.textContent =
+      pending || backdropPending
+        ? '正在读取选中的图片…'
+        : missingImage
+          ? '部分图片不可用，已保留文字。'
+          : ''
     const size = shareSizes[model.size].join(' × ')
     const labels = reports.map((report) => sharePlatforms[report.platform]).join(' × ')
     caption.textContent = reports.length
@@ -271,10 +323,79 @@ export function openShare(available, current = null) {
     paint()
   }
 
+  function updateLayout() {
+    const active = selection()
+    $('shareGrid').disabled = active.length !== 1
+    if (active.length !== 1) $('shareGrid').checked = false
+    const grid = $('shareGrid').checked
+    $('shareFill').hidden = !grid
+    $('shareAwards').disabled = grid
+    selectedWorks = grid ? gridWorks : standardWorks
+    maxWorks = grid ? 9 : 2
+    refreshWorkPicker()
+    refresh()
+  }
+  $('shareGrid').onchange = updateLayout
+  $('shareFill').onclick = () => {
+    const picked = selectedWorks.get(chooser.value)
+    for (const id of sources.get(chooser.value).works.keys()) {
+      if (picked.size >= 9) break
+      picked.add(id)
+    }
+    showWorks()
+    refresh()
+  }
+  async function setBackground() {
+    const version = ++backdropRevision
+    const choice = $('shareBackdrop').value
+    const photo = $('sharePhoto')
+    photo.hidden = $('sharePhotoHint').hidden = choice !== 'local'
+    if (choice !== 'local') photo.value = ''
+    background?.close?.()
+    background = null
+    backdropPending = choice !== 'plain' && (choice !== 'local' || Boolean(photo.files[0]))
+    refresh()
+    if (!backdropPending) return
+    try {
+      let file
+      if (choice === 'local') file = photo.files[0]
+      else {
+        const name = choice === 'coast' ? 'last-train' : 'sky-island'
+        const response = await fetch(new URL('../art/' + name + '.webp', import.meta.url), {
+          credentials: 'omit',
+        })
+        if (!response.ok) throw Error()
+        file = await response.blob()
+      }
+      const mime = file.type.split(';')[0].trim().toLowerCase()
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(mime) || file.size > 8 * 1024 * 1024)
+        throw Error()
+      const bitmap = await createImageBitmap(file)
+      if (version !== backdropRevision || !dialog.open) return bitmap.close()
+      background = bitmap
+      backdropPending = false
+      refresh()
+    } catch {
+      if (version !== backdropRevision || !dialog.open) return
+      backdropPending = false
+      refresh()
+      notice.textContent = '背景不可用，已保留纯色。请选择 8 MiB 以内的 PNG、JPEG 或 WebP。'
+    }
+  }
+  $('shareBackdrop').onchange = $('sharePhoto').onchange = setBackground
+  nativeButton.onclick = async () => {
+    if (!preparedFile || pending || backdropPending) return
+    const file = preparedFile
+    try {
+      await navigator.share({ files: [file] })
+    } catch (error) {
+      if (error.name !== 'AbortError' && file === preparedFile)
+        notice.textContent = '系统分享不可用，请下载 PNG 后分享。'
+    }
+  }
   for (const platform of platforms) {
     $('share-' + platform).onchange = () => {
-      refreshWorkPicker()
-      refresh()
+      updateLayout()
     }
   }
   chooser.onchange = () => {
@@ -315,6 +436,13 @@ export function openShare(available, current = null) {
 
   dialog.onclose = () => {
     drawing++
+    backdropRevision++
+    background?.close?.()
+    preparedFile = null
+    $('shareJump').onclick = null
+    nativeButton.onclick = $('shareGrid').onchange = $('shareFill').onclick = null
+    $('shareBackdrop').onchange = $('sharePhoto').onchange = null
+    $('sharePhoto').value = ''
     pending?.abort()
     for (const image of images.values()) image.close?.()
     images.clear()
@@ -339,7 +467,11 @@ export function openShare(available, current = null) {
     dialog.onclose = null
   }
 
+  $('shareJump').onclick = () => {
+    preview.scrollIntoView({ block: 'start' })
+    preview.tabIndex = -1
+    preview.focus({ preventScroll: true })
+  }
   dialog.showModal()
-  refreshWorkPicker()
-  refresh()
+  updateLayout()
 }

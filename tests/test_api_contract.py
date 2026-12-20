@@ -197,7 +197,7 @@ def test_missing_key_and_limits(tmp_path):
     assert c.post(URL, json={"q": UID}).status_code == 503
     assert c.post(URL, json={"q": "a" * 9000}).status_code == 413
     assert c.post(URL, json=["x"]).status_code == 400
-    assert c.get("/api/health").json["version"] == "4.1.1"
+    assert c.get("/api/health").json["version"] == "5.0.0"
     assert c.get("/api/health").json["local"] is False
 
 
@@ -255,6 +255,21 @@ def test_limit_wait_time_separate_from_write_limit(client):
     res = client.post("/api/v3/local/save", json={})
     assert res.status_code == 429 and 0 < int(res.headers["Retry-After"]) <= 60
     assert client.get("/api/health").status_code == 200
+
+
+def test_connection_probe_quota_is_isolated(client):
+    url = "/api/steam-probe"
+    assert client.post(url, json={"q": "anyone"}).status_code == 400
+    for _ in range(9):
+        assert client.post(url, json={}).json == {
+            "ok": True,
+            "configured": True,
+            "guest": True,
+            "probe": True,
+        }
+    assert client.post(url, json={}).status_code == 429
+    assert client.post(URL, json={}).status_code == 400
+    assert client.get("/art/last-train.webp", buffered=True).mimetype == "image/webp"
 
 
 @responses.activate

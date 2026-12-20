@@ -124,7 +124,8 @@ function games(result) {
   const seen = new Set(),
     rows = []
   for (const g of result.games) {
-    if (!Number.isSafeInteger(g?.appid) || g.appid <= 0 || g.appid > 4294967295 || seen.has(g.appid)) return null
+    if (!Number.isSafeInteger(g?.appid) || g.appid <= 0 || g.appid > 4294967295 || seen.has(g.appid))
+      return null
     seen.add(g.appid)
     rows.push({
       id: g.appid,
@@ -139,22 +140,32 @@ function steamAPI(secret, fetcher) {
   return async (method, opts) => {
     const u = new URL('https://api.steampowered.com/' + method + '/')
     u.search = new URLSearchParams({ ...opts, key: secret })
-    const res = await fetcher(u.href, { redirect: 'manual', signal: AbortSignal.timeout(12000) })
-    if (res.status === 429) throw new Problem(429, 'Steam 正在限流，请稍后重试。', 60)
-    check(res.ok, 502, 'Steam 暂时无法访问。')
-    const body = await res.json()
-    return body.response
+    const signal = AbortSignal.timeout(12000)
+    try {
+      const res = await fetcher(u.href, { redirect: 'manual', signal })
+      if (res.status === 429) throw new Problem(429, 'Steam 正在限流，请稍后重试。', 60)
+      check(res.ok, 502, 'Steam 暂时无法访问。')
+      return (await res.json()).response
+    } catch (error) {
+      if (signal.aborted || error.name === 'TimeoutError') throw new Problem(504, 'Steam 上游请求超时。')
+      throw error
+    }
   }
 }
 const privateLibrary = '无法读取游戏库。请检查个人资料和游戏详情的可见性。'
 const steamID = (value) =>
-  typeof value === 'string' && /^\d{17}$/.test(value) &&
-  BigInt(value) > 76561197960265728n && BigInt(value) <= 76561202255233023n
+  typeof value === 'string' &&
+  /^\d{17}$/.test(value) &&
+  BigInt(value) > 76561197960265728n &&
+  BigInt(value) <= 76561202255233023n
 
 function guestQuery(value) {
   check(typeof value === 'string' && value.length <= 256, 400, '请输入单个 Steam 账号。')
   const q = value.trim()
-  const link = /^(?:https?:\/\/)?(?:www\.)?steamcommunity\.com\/(id|profiles)\/([a-z0-9_-]{1,64})\/?(?:[?#].*)?$/i.exec(q)
+  const link =
+    /^(?:https?:\/\/)?(?:www\.)?steamcommunity\.com\/(id|profiles)\/([a-z0-9_-]{1,64})\/?(?:[?#].*)?$/i.exec(
+      q,
+    )
   const name = link ? link[2] : q
   const kind = link?.[1].toLowerCase()
   check(/^[a-zA-Z0-9_-]{1,64}$/.test(name), 400, '请输入 SteamID64、自定义名称或 Steam 个人主页链接。')
@@ -167,14 +178,16 @@ function guestQuery(value) {
 
 // Keep v4.1's opt-in configuration. The target never determines which key is used.
 function guestKey(env) {
-  if (env.STEAM_GUEST_API_KEY && steamID(env.STEAM_GUEST_OWNER_ID))
-    return env.STEAM_GUEST_API_KEY
-  return steamID(env.STEAM_KEY_OWNER_ID) ? env.STEAM_API_KEY : null
+  if (env.STEAM_GUEST_ENABLED === '0') return null
+  const dedicated = Boolean(env.STEAM_GUEST_API_KEY || env.STEAM_GUEST_OWNER_ID)
+  const owner = dedicated ? env.STEAM_GUEST_OWNER_ID : env.STEAM_KEY_OWNER_ID
+  if (!steamID(owner) || (env.STEAM_TOOL_ACCOUNT_ID && env.STEAM_TOOL_ACCOUNT_ID !== owner)) return null
+  return dedicated ? env.STEAM_GUEST_API_KEY : env.STEAM_API_KEY
 }
 
 async function guestSummary(q, env, fetcher, reserve) {
   const secret = guestKey(env)
-  check(secret, 503, '访客查询尚未配置，请使用 Steam 登录或导入 JSON。')
+  check(secret, 503, '访客查询暂不可用，请使用 Steam 登录或导入 JSON。')
   const call = steamAPI(secret, fetcher)
   let { uid, vanity } = guestQuery(q)
   // 资料、游戏库、近期记录各一次，自定义名称另需一次解析。
@@ -188,12 +201,14 @@ async function guestSummary(q, env, fetcher, reserve) {
     check(steamID(uid), 502, 'Steam 返回了无效账号。')
   }
   await reserve('guest-target', { uid })
+  check(uid !== env.STEAM_TOOL_ACCOUNT_ID, 403, privateLibrary)
   return summary(uid, call, true)
 }
 
 async function summary(uid, call, guest = false) {
   const profile = () => call('ISteamUser/GetPlayerSummaries/v2', { steamids: uid })
-  const library = () => call('IPlayerService/GetOwnedGames/v1', {
+  const library = () =>
+    call('IPlayerService/GetOwnedGames/v1', {
       steamid: uid,
       include_appinfo: 'true',
       include_played_free_games: 'true',
@@ -214,7 +229,11 @@ async function summary(uid, call, guest = false) {
       recent = recent.filter((g) => visible.has(g.id))
     }
   } else {
-    const [player, libraryResult, activityResult] = await Promise.allSettled([profile(), library(), activity()])
+    const [player, libraryResult, activityResult] = await Promise.allSettled([
+      profile(),
+      library(),
+      activity(),
+    ])
     if (player.status === 'rejected') throw player.reason
     p = player.value?.players?.[0]
     owned = games(libraryResult.value)
@@ -225,10 +244,12 @@ async function summary(uid, call, guest = false) {
     id: uid,
     name: p.personaname,
     avatar: p.avatarfull,
-    ...(guest ? { guest: true } : {
-      created: p.timecreated < 253402300800 ? duration(p.timecreated) : null,
-      country: p.loccountrycode,
-    }),
+    ...(guest
+      ? { guest: true }
+      : {
+          created: p.timecreated < 253402300800 ? duration(p.timecreated) : null,
+          country: p.loccountrycode,
+        }),
     games: owned,
     recent,
     warnings: [],
@@ -301,10 +322,43 @@ async function execute(req, env, guard, fetcher, ctx) {
     return fetchBangumi(path, fetcher, req.signal)
   }
   const navigation = ['start', 'callback'].includes(action)
-  if (req.method === 'GET' && action === 'health')
-    return Response.json({ ok: true, configured: Boolean(env.STEAM_API_KEY && env.TOKEN_KEY) })
+  const configured = Boolean(env.STEAM_API_KEY && env.TOKEN_KEY?.length >= 40)
+  if (req.method === 'GET' && action === 'health') return Response.json({ ok: true, configured })
+  if (action === 'probe') {
+    check(req.method === 'POST', 405, '请求方法不允许。')
+    check(req.headers.get('Origin') === site.origin, 403, '来源无效。')
+    check(
+      !url.search && !req.headers.has('Authorization') && !req.headers.has('Cookie'),
+      400,
+      '请使用无凭证检测。',
+    )
+    check(req.headers.get('content-type')?.split(';')[0] === 'application/json', 415, '请使用 JSON。')
+    check(
+      Number(req.headers.get('content-length')) === 2 && (await req.text()) === '{}',
+      400,
+      '只接受空对象。',
+    )
+    const ip = await hash('probe:' + (env.TOKEN_KEY || '') + ':' + guestSource(req))
+    const { wait } = await guard.reserve({ ip, action: 'probe' })
+    if (wait) throw new Problem(429, '检测过于频繁。', wait)
+    return Response.json({
+      ok: true,
+      probe: true,
+      configured,
+      guest: configured && Boolean(guestKey(env)),
+    })
+  }
   check(
-    ['start', 'callback', 'exchange', 'logout', 'summary', 'genres', 'guest-summary', 'guest-genres'].includes(action),
+    [
+      'start',
+      'callback',
+      'exchange',
+      'logout',
+      'summary',
+      'genres',
+      'guest-summary',
+      'guest-genres',
+    ].includes(action),
     404,
     '资源不存在。',
   )
@@ -319,7 +373,7 @@ async function execute(req, env, guard, fetcher, ctx) {
     ['encrypt', 'decrypt'],
   )
   const guest = action.startsWith('guest-')
-  const source = guest ? guestSource(req) : (req.headers.get('CF-Connecting-IP') || 'local')
+  const source = guest ? guestSource(req) : req.headers.get('CF-Connecting-IP') || 'local'
   const ip = await hash('ip:' + env.TOKEN_KEY + ':' + source)
   async function reserve(action, session, cost) {
     const r = await guard.reserve({
@@ -372,6 +426,7 @@ async function execute(req, env, guard, fetcher, ctx) {
   }
   check(data && typeof data === 'object' && !Array.isArray(data), 400, '数据格式错误。')
   if (guest) {
+    check(guestKey(env), 503, '访客查询暂不可用，请使用 Steam 登录或导入 JSON。')
     check(!url.search && !req.headers.has('Authorization'), 400, '请单独提交访客查询。')
     if (action === 'guest-summary') {
       check(Object.keys(data).length === 1, 400, '每次只能查询一个账号。')

@@ -46,7 +46,9 @@ test('workerd verifies OpenID and fetches the complete report without following 
               if (url.pathname.endsWith('2.jpg')) return Response.redirect('https://elsewhere.test/')
               if (url.pathname.endsWith('3.jpg')) return Response.json({})
               if (url.pathname.endsWith('4.jpg'))
-                return new Response(new Uint8Array(1048577), { headers: { 'Content-Type': 'image/jpeg' } })
+                return new Response(new Uint8Array(1048577), {
+                  headers: { 'Content-Type': 'image/jpeg' },
+                })
               assert.equal(url.pathname, '/pic/cover/c/1e/41/294135_OGgCz.jpg')
               return new Response(new Uint8Array([255, 216, 255, 217]), {
                 headers: { 'Content-Type': 'image/jpeg', 'Set-Cookie': 'ignored=1' },
@@ -119,12 +121,34 @@ test('workerd verifies OpenID and fetches the complete report without following 
       headers: { Origin: new URL(site).origin, 'Content-Type': 'application/json', ...auth },
       body: JSON.stringify(data),
     })
-  const guest = await req('guest-summary', {q:'steamcommunity.com/id/Demo'})
-  assert.equal(guest.status,200)
+  const probe = await req('probe', {})
+  assert.equal(probe.status, 200)
+  assert.equal((await probe.json()).guest, true)
+  assert.equal(calls.length, 0)
+  const secondary = 'https://alternate.example.test'
+  const preflight = await mf.dispatchFetch(secondary + '/probe', {
+    method: 'OPTIONS',
+    headers: {
+      Origin: new URL(site).origin,
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'content-type',
+    },
+  })
+  assert.equal(preflight.status, 204)
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), new URL(site).origin)
+  const guest = await req('guest-summary', { q: 'steamcommunity.com/id/Demo' })
+  assert.equal(guest.status, 200)
   const publicReport = await guest.json()
-  assert.equal(publicReport.games[0].minutes,60)
-  assert.equal((await req('guest-genres',{ticket:publicReport.ticket,id:34})).status,200)
-  assert.equal((await req('guest-summary',{q:uid})).status,429)
+  assert.equal(publicReport.games[0].minutes, 60)
+  assert.equal((await req('guest-genres', { ticket: publicReport.ticket, id: 34 })).status, 200)
+  assert.equal((await req('guest-summary', { q: uid })).status, 429)
+  const other = await mf.dispatchFetch(secondary + '/guest-summary', {
+    method: 'POST',
+    headers: { Origin: new URL(site).origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ q: uid }),
+  })
+  assert.equal(other.status, 429)
+  assert.ok(Number(other.headers.get('Retry-After')) > 0)
   const { hash } = await login()
   assert.match(hash, /^#steam-code=/)
   const exchange = await req('exchange', { code: hash.split('=')[1], verifier })

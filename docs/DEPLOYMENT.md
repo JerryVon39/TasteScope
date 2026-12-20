@@ -1,4 +1,4 @@
-# TasteScope · 大调查 3.0 · GitHub 与 Vercel 部署手册
+# TasteScope · 大调查 · GitHub 与 Vercel 部署手册
 
 如果希望使用纯静态网站，请先阅读 [GitHub Pages 部署说明](PAGES.md)。以下内容仅适用于保留的 Flask 公网运行方式。
 
@@ -46,6 +46,8 @@
 | DATIAOCHA_DATA_REGIONS | 必填，面向用户公开。根据 Vercel、Redis、备份和日志实际情况填写数据处理国家或地区，不要填写猜测值 |
 | STEAM_KEY_OWNER_ID | 主密钥所属账号的真实 SteamID64。显式配置后，主密钥才能参与访客查询 |
 | STEAM_GUEST_API_KEY、STEAM_GUEST_OWNER_ID | 可选，成对设置独立读取密钥及所属账号，优先于主密钥。详见 [公开游戏库查询](WORKERS.md#公开游戏库查询) |
+| STEAM_GUEST_ENABLED | 可选。设为 `0` 暂停访客查询与访客补全，保留本人登录和文件导入 |
+| STEAM_TOOL_ACCOUNT_ID | 可选。限定声明的访客读取身份并排除工具账号自身，见[配置说明](WORKERS.md#公开游戏库查询) |
 | STEAM_API_KEY | 可选，留空会关闭线上 Steam 查询，保留示例及 Bangumi。上线前核对密钥对应的应用、域名和配额 |
 | DATIAOCHA_REPOSITORY | 默认指向 JerryVon39/TasteScope。自托管时可改为自己的 GitHub 仓库地址，显式设为空字符串可隐藏公网版项目与反馈链接 |
 | DATIAOCHA_NAMESPACE | 可选，默认 production。共享同一个 Steam Key 的实例必须共享同一个配额库和命名空间 |

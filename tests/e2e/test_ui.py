@@ -562,6 +562,10 @@ def test_history_comparison_calendar_and_legacy_archives(page):
     expect(detail).to_contain_text("旧快照仅有保存时间")
 
     page.set_viewport_size({"width": 390, "height": 844})
+    page.select_option("#historyView", "trend")
+    expect(page.locator("#trendPlot svg")).to_be_visible()
+    page.select_option("#trendField", "hours")
+    expect(page.locator("#trendPlot strong")).to_contain_text("1 → 12.5")
     page.select_option("#historyAccount", "bangumi:42")
     for mode, title in (("week", "周报"), ("month", "月报"), ("year", "年报")):
         page.select_option("#historyView", mode)
@@ -756,3 +760,269 @@ def test_interactive_charts_and_offline_document_match(page, tmp_path):
     expect(page.locator(".chart-figure img").first).to_be_visible()
     assert page.locator(".chart-figure > p").all_text_contents() == summaries
     assert page.pdf(format="A4", print_background=True).startswith(b"%PDF")
+
+
+def test_duo_sources_anonymous_card_and_exit(page, site):
+    page.route("https://**/*", lambda r: r.abort())
+    search(page)
+    expect(page.locator("#extend")).to_be_visible()
+    page.click("#openHistory")
+    page.check("#historyEnabled")
+    page.click("#historySave")
+    expect(page.locator("#historyStatus")).to_contain_text("已保存")
+    page.keyboard.press("Escape")
+    page.set_viewport_size({"width": 360, "height": 820})
+    page.click("#openDuo")
+    page.click("#duoHistory")
+    page.click("#duoUse")
+    expect(page.locator("#duoSummary")).to_contain_text("同一账号")
+    page.click("#duoB")
+    raw = {
+        "format": "tastescope-steam",
+        "version": 1,
+        "libraryScope": "all",
+        "name": "Secret friend",
+        "games": [{"id": 1, "title": "Hello", "minutes": 600}],
+        "recent": [],
+    }
+    page.set_input_files(
+        "#duoInput",
+        {
+            "name": "library.json",
+            "mimeType": "application/json",
+            "buffer": json.dumps(raw).encode(),
+        },
+    )
+    expect(page.locator("#duoSummary")).to_contain_text("25%")
+    page.context.set_offline(True)
+    page.click("#duoSwap")
+    expect(page.locator("#duoA")).to_contain_text("Secret friend")
+    page.select_option("#duoSort", "gap")
+    page.check("#duoRows input")
+    page.click("#duoArt summary")
+    canvas = page.locator("#duoCanvas")
+    expect(canvas).to_have_attribute("width", "1080")
+    anon = canvas.evaluate("el=>el.toDataURL()")
+    page.check("#duoNames")
+    assert canvas.evaluate("el=>el.toDataURL()") != anon
+    page.uncheck("#duoNames")
+    assert canvas.evaluate("el=>el.toDataURL()") == anon
+    with page.expect_download() as dl:
+        page.click("#duoDownload")
+    assert dl.value.suggested_filename.startswith("TasteScope_duo_")
+    assert dl.value.path().read_bytes()[:4] == bytes([137, 80, 78, 71])
+    assert page.locator("#duoDialog").evaluate("el=>el.scrollWidth<=el.clientWidth")
+    page.click("#duoClose")
+    expect(page.locator("#duoDialog")).to_be_empty()
+    expect(page.locator(".identity")).not_to_contain_text("Secret friend")
+
+
+def test_duo_reuses_only_fresh_store_metadata_and_draws_filtered_games(page):
+    page.route(
+        "**/api/v3/steam/genres",
+        lambda r: r.fulfill(json={"ok": True, "appType": "game", "genres": ["解谜"]}),
+    )
+    search(page)
+    page.click("#extend")
+    expect(page.locator("#message")).to_contain_text("补全完成")
+    page.click("#openDuo")
+    page.route(
+        "**/api/v3/steam/summary",
+        lambda r: r.fulfill(
+            json={
+                "ok": True,
+                "id": "76561198000000002",
+                "name": "B",
+                "games": [
+                    {"id": 1, "title": "Game 0", "minutes": 0},
+                    {"id": 2, "title": "Game 1", "minutes": 123},
+                    {"id": 4, "title": "Game 3", "minutes": 0},
+                ],
+                "recent": [],
+                "warnings": [],
+            }
+        ),
+    )
+    page.fill("#duoQuery", "76561198000000002")
+    page.click("#duoSubmit")
+    expect(page.locator("#duoSummary")).to_contain_text("共同游戏2")
+    expect(page.locator("#duoSummary")).to_contain_text("都启动过的游戏1")
+    page.select_option("#duoFilter", "one")
+    page.click("#duoDraw")
+    expect(page.locator("#duoDrawResult")).to_contain_text("《Game 0》")
+    expect(page.locator("#duoDrawResult")).to_contain_text("另行确认联机支持")
+    page.fill("#duoSearch", "Game 3")
+    expect(page.locator("#duoDrawResult")).to_be_empty()
+    expect(page.locator("#duoDraw")).to_be_disabled()
+    page.click("#duoClose")
+    expect(page.locator("#q")).to_have_value(UID)
+
+
+def test_duo_lookup_cancel_and_keep_a(page, site):
+    search(page, "short")
+    expect(page.locator(".badge")).to_have_text("调查报告")
+    page.click("#openDuo")
+    page.fill("#duoQuery", "slow")
+    page.click("#duoSubmit")
+    expect(page.locator("#duoNotice")).to_contain_text("读取收藏")
+    page.click("#duoCancel")
+    site[2].set()
+    expect(page.locator("#duoNotice")).to_contain_text("已保留")
+    page.fill("#duoQuery", "fail")
+    page.click("#duoSubmit")
+    expect(page.locator("#duoNotice")).to_contain_text("读取失败")
+    page.fill("#duoQuery", "large")
+    page.click("#duoSubmit")
+    expect(page.locator("#duoSummary")).to_contain_text("共同看过")
+    page.click("#duoDraw")
+    expect(page.locator("#duoDrawResult")).to_contain_text("随机选出")
+    page.keyboard.press("Escape")
+    expect(page.locator("#q")).to_have_value("short")
+    expect(page.locator("#list a")).to_have_count(4)
+
+
+def test_scene_and_section_navigation(page):
+    for platform in ("bangumi", "steam"):
+        page.click("#" + platform)
+        for width in [320, 390, 768, 1280]:
+            page.set_viewport_size({"width": width, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.click("[data-jump=reportCharts]")
+        expect(page.locator("#reportCharts")).to_be_in_viewport()
+        page.click("[data-jump=hero]")
+        expect(page.locator("#hero")).to_be_in_viewport()
+
+
+def test_classification_persistence_and_restore(page):
+    search(page)
+    expect(page.locator("#manageClasses")).to_be_visible()
+    page.click("#manageClasses")
+    page.fill("#classSearch", "Game")
+    page.click("#classPage")
+    page.click("[data-class-set=game]")
+    page.check("#classKeep")
+    page.click("#classApply")
+    expect(page.locator(".steam-scope")).to_contain_text("分类覆盖 100%")
+    page.select_option("#steamScope", "games")
+    expect(page.locator(".steam-scope")).to_contain_text("纳入 4 / 4")
+    with page.expect_download() as dl:
+        page.click("#transfer")
+    items = json.loads(dl.value.path().read_bytes())["games"]
+    assert len(items) == 4 and all(item["manualKind"] == "game" for item in items)
+    page.reload()
+    search(page)
+    expect(page.locator(".steam-scope")).to_contain_text("手动标记 4")
+    page.click("#openDiscover")
+    expect(page.locator("#discoverIdeas")).to_contain_text("没有可确认")
+    page.keyboard.press("Escape")
+    page.click("#manageClasses")
+    page.click("#classRestore")
+    page.uncheck("#classKeep")
+    page.click("#classApply")
+    expect(page.locator(".steam-scope")).to_contain_text("手动标记 0")
+
+
+def test_dual_interests_and_discover(page):
+    page.route("https://**/*", lambda r: r.abort())
+    page.click("#bangumi")
+    page.set_viewport_size({"width": 360, "height": 812})
+    page.click("#openDiscover")
+    expect(page.locator("#discoverIdeas article").first).to_be_visible()
+    first = page.locator("#discoverIdeas a").first.inner_text()
+    page.locator("[data-skip]").first.click()
+    expect(page.locator("#discoverIdeas")).not_to_contain_text(first)
+    page.click("#discoverUndo")
+    page.check("#discoverSide0")
+    expect(page.locator("#discoverCross")).to_be_empty()
+    page.check("#discoverSide1")
+    expect(page.locator("#discoverCross")).to_contain_text("能匹配题材")
+    expect(page.locator("#discoverCross article").first).to_be_visible()
+    assert page.locator("#discoverDialog").evaluate("el=>el.scrollWidth<=el.clientWidth")
+    page.uncheck("#discoverSide1")
+    expect(page.locator("#discoverCross")).to_be_empty()
+
+
+def test_grid_background_and_native_share(page):
+    page.route("https://**/*", lambda r: r.abort())
+    page.evaluate("""() => {
+      Object.defineProperty(navigator, 'canShare', {value: () => true})
+      Object.defineProperty(navigator, 'share', {value: async ({files}) => {
+        const f = files[0]
+        window.sharedFile = [f.name,f.type,f.size]
+      }})
+    }""")
+    page.click("#sharePoster")
+    page.check("#shareGrid")
+    expect(page.locator("#shareWorkStatus")).to_contain_text("9 / 9")
+    page.locator("#shareWorkList [aria-pressed=true]").first.click()
+    page.click("#shareFill")
+    expect(page.locator("#shareWorkStatus")).to_contain_text("9 / 9")
+    page.select_option("#shareTheme", "sky")
+    canvas = page.locator("#shareCanvas")
+    original = canvas.evaluate("el=>el.toDataURL()")
+    page.select_option("#shareBackdrop", "island")
+    expect(page.locator("#shareDownload")).to_be_enabled()
+    assert canvas.evaluate("el=>el.toDataURL()") != original
+    page.select_option("#shareBackdrop", "plain")
+    assert canvas.evaluate("el=>el.toDataURL()") == original
+    page.set_viewport_size({"width": 360, "height": 812})
+    page.click("#shareNative")
+    assert page.evaluate("sharedFile.slice(0,2)") == ["TasteScope.png", "image/png"]
+    with page.expect_download() as dl:
+        page.click("#shareDownload")
+    assert dl.value.path().stat().st_size == page.evaluate("sharedFile[2]")
+    assert page.locator("#shareDialog").evaluate("el=>el.scrollWidth<=el.clientWidth")
+
+
+def test_steam_probe_cancel_and_no_cold_query(page, site):
+    calls = []
+    pending = []
+
+    def hold(route):
+        pending.append(route)
+
+    page.route("**/api/steam-probe", hold)
+    page.on("request", lambda r: calls.append(r.url) if "/api/v3/steam/" in r.url else None)
+    with page.expect_request("**/api/steam-probe"):
+        page.click("#steamProbe")
+    expect(page.locator("#probeLabel")).to_have_text("取消检测")
+    page.click("#steamProbe")
+    expect(page.locator("#connectionPanel")).to_be_hidden()
+    pending[0].fulfill(status=502)
+    page.unroute("**/api/steam-probe")
+    page.click("#steamProbe")
+    expect(page.locator("#probeResult")).to_have_text("连接检测通过")
+    expect(page.locator("#probeHelp")).to_contain_text("实际查询")
+    assert not calls and not site[1]
+
+
+def test_new_share_background_is_local_and_resettable(page):
+    import base64
+
+    page.route("https://**/*", lambda r: r.abort())
+    page.click("#sharePoster")
+    canvas = page.locator("#shareCanvas")
+    orig = canvas.evaluate("el=>el.toDataURL()")
+    page.context.set_offline(True)
+    page.select_option("#shareBackdrop", "local")
+    page.set_input_files(
+        "#sharePhoto",
+        {
+            "name": "test.png",
+            "mimeType": "image/png",
+            "buffer": base64.b64decode(orig.split(",")[1]),
+        },
+    )
+    expect(page.locator("#shareDownload")).to_be_enabled()
+    assert canvas.evaluate("el=>el.toDataURL()") != orig
+    page.select_option("#shareBackdrop", "plain")
+    assert canvas.evaluate("el=>el.toDataURL()") == orig
+    page.select_option("#shareBackdrop", "local")
+    page.set_input_files(
+        "#sharePhoto", {"name": "not.jpg", "mimeType": "image/jpeg", "buffer": b"bad image"}
+    )
+    expect(page.locator("#shareStatus")).to_contain_text("背景不可用")
+    page.keyboard.press("Escape")
+    page.click("#sharePoster")
+    assert page.locator("#sharePhoto").evaluate("el=>el.files.length") == 0
+    expect(page.locator("#shareBackdrop")).to_have_value("plain")

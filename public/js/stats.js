@@ -22,6 +22,7 @@ const appLabels = { game: '游戏', software: '软件 / 工具', unknown: '待�
 const knownSoftware = new Set([365670, 431960, 993090, 1366800])
 
 export function steamAppKind(app) {
+  if (app.manualKind === 'game' || app.manualKind === 'software') return app.manualKind
   if (knownSoftware.has(app.id) || ['application', 'software', 'tool'].includes(app.appType))
     return 'software'
   return app.appType === 'game' ? 'game' : 'unknown'
@@ -92,7 +93,17 @@ export function steamRecentPreferences(played, recent) {
   ])
 }
 
-function steamInsights(played, recent, total) {
+export function playtimeGini(visible) {
+  const values = visible
+    .map((g) => g.minutes)
+    .filter((m) => Number.isFinite(m) && m >= 0)
+    .sort((a, b) => a - b)
+  const total = values.reduce((n, value) => n + value, 0)
+  if (!total || values.length < 2) return null
+  return values.reduce((n, m, i) => n + m * (2 * i + 1 - values.length), 0) / (values.length * total)
+}
+
+function steamInsights(played, recent, total, visible) {
   const insights = []
   if (total > 0) {
     insights.push(
@@ -138,6 +149,16 @@ function steamInsights(played, recent, total) {
       )
     }
   }
+  const gini = playtimeGini(visible)
+  if (gini !== null) {
+    insights.push(
+      row(
+        '游玩时长基尼系数',
+        gini.toFixed(3),
+        `统计 ${visible.length} 款时长可见的应用，含 ${visible.length - played.length} 款未启动。越接近 1，时长越集中在少数应用上。`,
+      ),
+    )
+  }
   const recentTotal = sum(recent, (app) => app.recent)
   if (recentTotal > 0) {
     const first = recent[0]
@@ -161,13 +182,18 @@ function groups(items, labels, unit, weight = () => 1) {
     .slice(0, 15)
     .map(([k, n]) => row(k, unit ? num(n) + unit : hours(n), '', n))
 }
-export function steamStats(data, scope = 'all', excluded = new Set()) {
-  const withAppType = (app) => ({ ...app, appType: app.appType ?? data.appTypes?.[app.id] })
+export function steamStats(data, scope = 'all', excluded = new Set(), manual = new Map()) {
+  const withAppType = (app) => ({
+    ...app,
+    appType: app.appType ?? data.appTypes?.[app.id],
+    manualKind: manual.get(app.id) ?? app.manualKind,
+  })
   const library = (data.games || []).map(withAppType).sort((a, b) => b.minutes - a.minutes)
   const owned = new Map(library.map((app) => [app.id, app]))
   const recent = [...(data.recent || [])]
     .map((app) => ({
       ...withAppType(app),
+      manualKind: manual.get(app.id) ?? owned.get(app.id)?.manualKind ?? app.manualKind,
       appType: owned.get(app.id)?.appType ?? app.appType ?? data.appTypes?.[app.id],
     }))
     .sort((a, b) => b.recent - a.recent)
@@ -200,7 +226,7 @@ export function steamStats(data, scope = 'all', excluded = new Set()) {
     : '近期记录不可用。'
   const scopeNote = `统计范围 · ${steamScopes[scope]}。 ${libraryNote} ${recentNote}`
   const classificationNote = data.games
-    ? `应用库识别为游戏 ${classified.game} 款、软件 / 工具 ${classified.software} 款、待分类 ${classified.unknown} 款。`
+    ? `分类覆盖 ${percent(library.length - classified.unknown, library.length)} · 游戏 ${classified.game} 款、软件 / 工具 ${classified.software} 款、待分类 ${classified.unknown} 款。含手动标记 ${library.filter((app) => app.manualKind).length} 款。`
     : ''
   const share = (n) =>
     percent(
@@ -271,7 +297,12 @@ export function steamStats(data, scope = 'all', excluded = new Set()) {
       recentVisible
         .slice(0, 10)
         .map((g) =>
-          row(g.title, hours(g.recent), `累计 ${hours(g.minutes ?? owned.get(g.id)?.minutes)}`, g.recent),
+          row(
+            g.title,
+            hours(g.recent),
+            `累计 ${hours(g.minutes ?? owned.get(g.id)?.minutes)}`,
+            g.recent,
+          ),
         ),
     ),
     block(
@@ -307,7 +338,7 @@ export function steamStats(data, scope = 'all', excluded = new Set()) {
     ],
   })
   sections.push({
-    ...block('数据解读', scopeNote, steamInsights(played, recentVisible, total)),
+    ...block('数据解读', scopeNote, steamInsights(played, recentVisible, total, visible)),
     kind: 'insights',
   })
   return {
@@ -524,6 +555,27 @@ export function bangumiStats(data, scope = 2) {
     ),
   ]
   const scopeNote = `解读范围 · ${states[scope]}${data.complete ? '' : '（只统计已读取部分）'}`
+  for (const group of themes.groups) {
+    if (group.label !== '制作公司' && group.label !== '首播年代') continue
+    const rows = group.items
+      .filter((item) => item.rated >= 3)
+      .map((item) =>
+        row(
+          item.name,
+          (item.total / item.rated).toFixed(2) + ' 分',
+          `${item.rated} 部已评 / ${item.count} 部`,
+          item.total / item.rated,
+        ),
+      )
+    if (rows.length)
+      sections.push(
+        block(
+          group.label + '与个人评分',
+          '按当前范围数量前六组，至少 3 部已评才展示均分。依据首播年份和可识别的制作公司标签。',
+          rows,
+        ),
+      )
+  }
   sections.push({
     ...block('数据解读', scopeNote, bangumiInsights(xs, rated, compared, scope, median)),
     kind: 'insights',

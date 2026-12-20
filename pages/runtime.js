@@ -1,10 +1,43 @@
+import { probeConnection, steamFetch } from '../public/js/steam-connection.js'
 // GitHub Pages 静态环境。备用线路和 Steam 使用构建时指定的 Worker。
 export const pages = true
 const worker = '' // configured during Pages build
+const alternate = '' // optional, another verified origin for the same Worker
 const enabled =
   Boolean(worker) &&
   location.origin === 'https://jerryvon39.github.io' &&
   ['/TasteScope/', '/TasteScope/index.html'].includes(location.pathname)
+let guestRoute = 'primary'
+export function setSteamRoute(route) {
+  guestRoute = alternate && ['alternate', 'auto'].includes(route) ? route : 'primary'
+}
+export function steamTarget(route = guestRoute) {
+  if (!enabled) return null
+  const second = route === 'alternate' && alternate
+  const url = second || worker
+  return {
+    health: url + '/health',
+    probe: url + '/probe',
+    label: second ? '访客备用线路' : 'Cloudflare 主线路',
+    alternate: Boolean(alternate),
+    auto: route === 'auto',
+  }
+}
+async function guestOrigin(signal, record) {
+  if (guestRoute !== 'auto') return guestRoute
+  // Never replay a query. Only anonymous probes may choose an alternate path.
+  for (const route of ['primary', 'alternate']) {
+    try {
+      const target = steamTarget(route)
+      await probeConnection(target, signal, (r) => record?.({ ...r, route: target.label }))
+      return route
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (route !== 'primary' || !['network', 'timeout', 'interrupted'].includes(error.category))
+        throw error
+    }
+  }
+}
 let session = ''
 export function requestCover(key, signal) {
   if (!enabled) return null
@@ -21,33 +54,42 @@ const encode = (bytes) =>
     .replaceAll('+', '-')
     .replaceAll('/', '_')
     .replaceAll('=', '')
-async function steamRequest(action, body, signal) {
+async function steamRequest(action, body, signal, record, reportRoute) {
   if (!enabled) throw Error('当前未开启 Steam 在线服务，请导入 JSON。')
   const headers = { 'Content-Type': 'application/json' }
   const guest = action.startsWith('guest-')
   if (session && !guest) headers.Authorization = 'Bearer ' + session
-  const r = await fetch(worker + '/' + action, {
-    method: 'POST',
-    body: JSON.stringify(body),
-    headers,
-    credentials: 'omit',
-    redirect: 'error',
-    referrerPolicy: 'no-referrer',
-    signal,
-  })
-  const data = await r.json()
-  if (!r.ok || data.ok !== true) {
-    if (r.status === 401 && !guest) session = ''
-    const err = Error(data.error || 'Steam 服务暂时不可用。')
-    err.status = r.status
-    if (r.status === 429) err.wait = delaySeconds(r.headers.get('Retry-After'))
-    throw err
+  try {
+    const route =
+      action === 'guest-summary'
+        ? await guestOrigin(signal, record)
+        : action === 'guest-genres' && alternate && reportRoute === 'alternate'
+          ? 'alternate'
+          : 'primary'
+    const baseURL = route === 'alternate' ? alternate : worker
+    const result = await steamFetch(
+      baseURL + '/' + action,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+        headers,
+        credentials: 'omit',
+        signal,
+      },
+      action,
+      record && ((r) => record({ ...r, route: steamTarget(route).label })),
+    )
+    // A second lookup in the comparison dialog must not change the first report's origin.
+    if (action === 'guest-summary') result.guestRoute = route
+    return result
+  } catch (error) {
+    if (error.status === 401 && !guest) session = ''
+    throw error
   }
-  return data
 }
 export async function health() {
   const info = {
-    version: '4.1.1',
+    version: '5.0.0',
     pages: true,
     local: false,
     bangumiRelay: enabled,
@@ -274,14 +316,21 @@ async function get(path, signal, mode) {
   if (switched) preferRelayUntil = Date.now() + 60_000
   return { data: payload, route }
 }
-export async function request(path, payload, signal) {
+export async function request(path, payload, signal, record) {
   const { q, offset, mode } = payload
-  if (enabled && path === 'steam/guest-summary') return steamRequest('guest-summary', { q }, signal)
+  if (enabled && path === 'steam/guest-summary')
+    return steamRequest('guest-summary', { q }, signal, record)
   if (enabled && path === 'steam/guest-genres')
-    return steamRequest('guest-genres', { ticket: payload.ticket, id: payload.id }, signal)
-  if (enabled && path === 'steam/summary') return steamRequest('summary', {}, signal)
+    return steamRequest(
+      'guest-genres',
+      { ticket: payload.ticket, id: payload.id },
+      signal,
+      record,
+      payload.guestRoute,
+    )
+  if (enabled && path === 'steam/summary') return steamRequest('summary', {}, signal, record)
   if (enabled && path === 'steam/genres')
-    return steamRequest('genres', { ticket: payload.ticket, id: payload.id }, signal)
+    return steamRequest('genres', { ticket: payload.ticket, id: payload.id }, signal, record)
 
   if (path === 'bangumi/profile') {
     const { data: user, route } = await get(`users/${username(q)}`, signal, mode)
@@ -303,7 +352,11 @@ export async function request(path, payload, signal) {
       mode,
     )
     if (!Array.isArray(page.data) || page.data.length > 50) invalid()
-    return { total: int(page.total, 0), items: page.data.slice(0, 50000 - offset).map(collection), route }
+    return {
+      total: int(page.total, 0),
+      items: page.data.slice(0, 50000 - offset).map(collection),
+      route,
+    }
   }
   if (path === 'bangumi/subject' && /^[1-9]\d{0,9}$/.test(q)) {
     const { data, route } = await get(`subjects/${q}`, signal, mode)

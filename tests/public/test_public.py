@@ -139,6 +139,31 @@ def test_guest_private_or_invalid_library(guest_site, params, status):
         assert not any("RecentlyPlayed" in call.request.url for call in mock.calls)
 
 
+@pytest.mark.parametrize(
+    "update", [{"STEAM_GUEST_ENABLED": "0"}, {"STEAM_GUEST_API_KEY": "incomplete"}]
+)
+def test_guest_pause_and_missing_reader_do_not_fall_back(config, store, update):
+    config.update(STEAM_KEY_OWNER_ID=OWNER, **update)
+    client = create_public_app(config, store=store).test_client()
+    assert post(client, "/api/steam-probe").json["guest"] is False
+    assert post(client, GUEST, {"q": ID}).status_code == 503
+    assert post(client, GUEST_GENRES, {}).status_code == 503
+    assert post(client, LOGIN).status_code == 200
+
+
+def test_opt_in_tool_identity_is_pinned_and_never_falls_back(config, store):
+    config.update(STEAM_KEY_OWNER_ID=OWNER, STEAM_TOOL_ACCOUNT_ID=ID)
+    c = create_public_app(config, store=store).test_client()
+    assert post(c, GUEST, {"q": ID}).status_code == 503
+    config.update(STEAM_GUEST_API_KEY="tool-key", STEAM_GUEST_OWNER_ID=ID)
+    c = create_public_app(config, store=store).test_client()
+    assert post(c, GUEST, {"q": ID}).status_code == 403
+    with responses.RequestsMock() as mock:
+        mock.get("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/", status=403)
+        assert post(c, GUEST, {"q": OWNER}).status_code == 502
+        assert len(mock.calls) == 1 and "key=tool-key" in mock.calls[0].request.url
+
+
 def test_guest_config_and_input_validation(public, guest_site):
     assert post(public.test_client(), GUEST, {"q": ID}).status_code == 503
     c = guest_site.test_client()
@@ -181,6 +206,24 @@ def test_guest_owner_still_requires_public_profile(guest_site):
         response = post(guest_site.test_client(), GUEST, {"q": OWNER})
         assert response.status_code == 403 and "games" not in response.json
         assert len(mock.calls) == 1
+
+
+def test_two_devices_sharing_source_keep_guest_and_probe_limits_separate(guest_site, monkeypatch):
+    the_clients = [guest_site.test_client(), guest_site.test_client()]
+    monkeypatch.setattr(
+        SteamClient,
+        "get_player_summaries",
+        lambda _, uid: {"steamid": uid, "communityvisibilitystate": 3, "personaname": "demo"},
+    )
+    monkeypatch.setattr(SteamClient, "get_owned_games", lambda *_: [])
+    monkeypatch.setattr(SteamClient, "get_recently_played", lambda *_: [])
+    for i in range(5):
+        response = post(the_clients[i % 2], GUEST, {"q": str(int(ID) + i)})
+        assert response.status_code == (200 if i < 4 else 429)
+    for i in range(10):
+        assert post(the_clients[i % 2], "/api/steam-probe").status_code == 200
+    assert post(the_clients[0], "/api/steam-probe").status_code == 429
+    assert post(the_clients[0], LOGIN).status_code == 200
 
 
 def test_guest_limits_shared_across_instances(config, store, guest_site):
@@ -441,7 +484,7 @@ def test_assets_and_config(public):
             assert res.headers[item["key"]] == item["value"]
     for file in (repo / "public").rglob("*"):
         if file.is_file():
-            assert file.suffix in {".html", ".js", ".css"}
+            assert file.suffix in {".html", ".js", ".css", ".webp"}
     ci = yaml.safe_load((repo / ".github/workflows/ci.yml").read_text(encoding="utf8"))
     assert ci["permissions"] == {"contents": "read"} and ci["jobs"]["verify"]["steps"]
 

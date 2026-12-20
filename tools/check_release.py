@@ -15,9 +15,18 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = {
     "public/index.html",
     "public/css/base.css",
+    "public/css/scene.css",
+    "public/art/last-train.webp",
+    "public/art/sky-island.webp",
+    "public/js/steam-connection.js",
     "public/css/report.css",
     "public/js/demo.js",
     "public/js/main.js",
+    "public/js/discover.js",
+    "public/js/trends.js",
+    "public/js/library-tools.js",
+    "public/js/duo.js",
+    "public/js/duo-model.js",
     "public/js/report.js",
     "public/js/stats.js",
     "public/js/view.js",
@@ -47,7 +56,7 @@ def source_zip(files):
     from tomllib import loads
 
     version = loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]["version"]
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:\.dev[0-9]+)?", version):
         raise SystemExit("Invalid version")
     target = ROOT / ".local" / "release"
     target.mkdir(parents=True, exist_ok=True)
@@ -102,7 +111,7 @@ def check(bundle=False):
             or (p.name.startswith(".env") and name != ".env.example")
         ):
             raise SystemExit(f"Private path in release inputs: {name}")
-        if p.suffix != ".png" and SENSITIVE.search(p.read_text(encoding="utf8")):
+        if p.suffix not in {".png", ".webp"} and SENSITIVE.search(p.read_text(encoding="utf8")):
             raise SystemExit(f"Review possible credential in {name}")
     env = {
         k: v

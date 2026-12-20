@@ -60,6 +60,7 @@ def _base_app(settings: Settings, *, local: bool, public: bool):
     app.register_blueprint(bp)
     budget = Budget(180, 60)
     local_steam = Budget(6, 60)
+    local_probes = Budget(10, 60)
     writes = Budget(15, 60)
     concurrent = BoundedSemaphore(8)
 
@@ -82,7 +83,10 @@ def _base_app(settings: Settings, *, local: bool, public: bool):
             if request.endpoint != "local_save":
                 request.max_content_length = 8192
             if not public:
-                budget()
+                if request.endpoint == "steam_probe":
+                    local_probes()
+                else:
+                    budget()
                 if request.endpoint == "api.profile":
                     local_steam()
             if not concurrent.acquire(blocking=False):
@@ -136,6 +140,22 @@ def _base_app(settings: Settings, *, local: bool, public: bool):
             "mirror": settings.bangumi_mirror,
         }
 
+    @app.post("/api/steam-probe")
+    def steam_probe():
+        if (
+            request.query_string
+            or request.headers.get("Authorization")
+            or request.cookies
+            or request.get_json() != {}
+        ):
+            raise AppError("检测只接受无凭证的空对象。")
+        return {
+            "ok": True,
+            "probe": True,
+            "configured": settings.has_api_key,
+            "guest": settings.has_api_key and (not public or bool(app.extensions.get("guest_key"))),
+        }
+
     @app.get("/")
     def home():
         return send_from_directory(WEB, "index.html")
@@ -147,6 +167,12 @@ def _base_app(settings: Settings, *, local: bool, public: bool):
     @app.get("/js/<name>.js")
     def js(name):
         return send_from_directory(WEB / "js", name + ".js")
+
+    @app.get("/art/<name>.webp")
+    def artwork(name):
+        if name not in {"sky-island", "last-train"}:
+            raise AppError("资源不存在", 404)
+        return send_from_directory(WEB / "art", name + ".webp", mimetype="image/webp")
 
     @app.get("/favicon.ico")
     def icon():

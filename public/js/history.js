@@ -1,3 +1,4 @@
+import { renderTrends } from './trends.js'
 import { download, esc } from './report.js'
 import { hours, num, states, steamScopes } from './stats.js'
 import {
@@ -48,7 +49,7 @@ function database() {
   return pendingDB
 }
 
-async function readSnapshots() {
+export async function readSnapshots() {
   const db = await database()
   return new Promise((resolve, reject) => {
     const request = db.transaction(storeName).objectStore(storeName).getAll()
@@ -321,6 +322,8 @@ export function openHistory(getReport) {
     }
     if (!current || view.value === 'snapshot') {
       renderSnapshot(current)
+    } else if (view.value === 'trend') {
+      renderTrends($('historyDetail'), records, current)
     } else if (view.value === 'compare') {
       renderComparison(
         compareHistory(

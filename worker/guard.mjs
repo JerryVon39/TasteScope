@@ -27,7 +27,46 @@ export class Ledger {
     this.put('count:' + key, (row?.value || 0) + cost, row?.expires || now + window)
     return 0
   }
-  reserve({ ip, action, session, user }, now) {
+  webBudget(cost, now, guest = false) {
+    // 当前整点及之前 24 个小时桶。游客配额用尽时仍为本人查询保留容量。
+    const hour = Math.floor(now / 3600)
+    const counters = [['hour:', 90000]]
+    if (guest) counters.push(['guest-hour:', 45000])
+    for (const [prefix, limit] of counters) {
+      const total = this.sql.exec(
+        'SELECT COALESCE(SUM(value),0) AS n FROM leases WHERE key GLOB ? AND expires>?',
+        prefix + '*', now,
+      ).toArray()[0].n
+      if (total + cost > limit) return 3600 - now % 3600
+    }
+    for (const [prefix] of counters) {
+      const key = prefix + hour
+      this.put(key, (this.read(key, now)?.value || 0) + cost, (hour + 25) * 3600)
+    }
+    return 0
+  }
+  reserve({ ip, action, session, user, cost }, now) {
+    if (action === 'guest-summary') {
+      return { wait:
+        this.quota('guest-ip:' + ip, 1, 4, 60, now) ||
+        this.quota('guest-day:' + ip, 1, 40, 86400, now) ||
+        this.quota('guest-global', 1, 60, 60, now) ||
+        this.webBudget(cost, now, true)
+      }
+    }
+    if (action === 'guest-target') {
+      return { wait:
+        this.quota('guest-repeat:' + user, 1, 1, 10, now) ||
+        this.quota('guest-target:' + user, 1, 4, 60, now)
+      }
+    }
+    if (action === 'guest-genres') {
+      return { wait:
+        this.quota('guest-store:' + ip, 1, 36, 60, now) ||
+        this.quota('guest-store-global', 1, 75, 60, now) ||
+        this.quota('genres', 1, 120, 60, now)
+      }
+    }
     if (action === 'bangumi') {
       const wait = this.quota('bangumi-ip:' + ip, 1, 90, 60, now)
       return { wait: wait || this.quota('bangumi-global', 1, 300, 60, now) }
@@ -41,17 +80,7 @@ export class Ledger {
     if (action === 'summary') {
       wait = this.quota('account:' + user, 1, 5, 60, now)
       if (wait) return { wait }
-      // 包含当前小时和之前 24 个整点桶，向上覆盖最近 24 小时。
-      const hour = Math.floor(now / 3600)
-      const total = this.sql
-        .exec(
-          "SELECT COALESCE(SUM(value),0) AS n FROM leases WHERE key GLOB 'hour:*' AND expires>?",
-          now,
-        )
-        .toArray()[0].n
-      if (total + 3 > 90000) return { wait: 3600 }
-      const key = 'hour:' + hour
-      this.put(key, (this.read(key, now)?.value || 0) + 3, (hour + 25) * 3600)
+      return { wait: this.webBudget(3, now) }
     }
     if (action === 'genres') return { wait: this.quota('genres', 1, 120, 60, now) }
     return { wait: 0 }

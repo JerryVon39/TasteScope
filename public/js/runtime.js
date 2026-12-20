@@ -19,6 +19,7 @@ export async function health() {
 export async function request(path, payload, signal) {
   const resp = await fetch('/api/v3/' + path, {
     method: 'POST',
+    credentials: path.startsWith('steam/guest-') ? 'omit' : 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
     signal,

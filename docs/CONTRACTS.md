@@ -19,7 +19,7 @@ py -3.14 -m venv .venv
 
 ## 静态版
 
-[Pages 构建说明](PAGES.md)介绍独立静态站。静态版从 `pages/runtime.js` 直接访问 Bangumi，通过 Cloudflare Worker 查询本人 Steam 资料，也可直接导入 JSON，不使用下列 Flask 路由。
+[Pages 构建说明](PAGES.md)介绍独立静态站。静态版从 `pages/runtime.js` 直接访问 Bangumi，通过 Cloudflare Worker 查询公开游戏库或本人 Steam 资料，也可直接导入 JSON，不使用下列 Flask 路由。
 
 ## 模块与接口
 
@@ -31,6 +31,8 @@ py -3.14 -m venv .venv
 | POST /api/auth/login | 空 JSON | 仅公网，返回 Steam 官方登录地址 |
 | GET /api/auth/callback | OpenID 参数 | 仅公网，校验登录结果后重定向 |
 | POST /api/auth/logout | 空 JSON | 仅公网，撤销会话 |
+| /api/v3/steam/guest-summary | 仅托管模式，单个 q | 公开报告、guest 标记及独立补全凭证。拒绝未确认公开的游戏库 |
+| /api/v3/steam/guest-genres | 仅托管模式，ticket、id | 访问来源及应用编号须匹配访客凭证 |
 | /api/v3/steam/summary | 本机填 q，公网使用空 JSON | 字符串账号、资料、全库及近期分钟数、警告、类型查询凭证 |
 | /api/v3/steam/genres | ticket、id | 仅对签名范围内的单个游戏返回类型 |
 | /api/v3/bangumi/profile | q | 资料、规范用户名和数据来源 |
@@ -41,7 +43,7 @@ py -3.14 -m venv .venv
 
 - 平台取数位于 clients 和 services。不可用与空列表分开处理。上游异常不会将完整请求、密钥或堆栈原样返回。
 - 前端 stats.js 生成指标和图表，view.js 只渲染页面，report.js 将同一数据模型整理为可打印文档、HTML 及 PNG。浏览器不会上传 HTML。本地保存由自动转义的 Jinja 模板处理，模板与前端复用 report.css。条形宽度限定为 0 到 100 的整数。
-- 本机查询体上限 8 KiB，保存上限 12 MiB，每分钟 180 个 POST、15 次保存，最多 8 个同时在途请求。Steam Web API 预算按进程滑动 24 小时 90,000 次计算，含重试。类型缓存成功七天，失败 20 秒。以上状态在进程重启时重置。
+- 本机查询体上限 8 KiB，保存上限 12 MiB，每分钟 180 个 POST、6 次 Steam 主查询、15 次保存，最多 8 个同时在途请求。Steam Web API 预算按进程滑动 24 小时 90,000 次计算，含重试。类型缓存成功七天，失败 20 秒。以上状态在进程重启时重置。
 - 单次全量读取最多 50,000 条收藏。每页最多 50 条，末页仅保留上限内的条目，保留平台报告的总数。取消在浏览器中停止后续调度，已发往平台的请求可能持续到返回或超时。限流时重试按钮按 Retry-After 倒计时，缺失时默认 60 秒。Steam 主查询按 55 秒预算控制新增尝试和单次连接、读取超时。多进程部署还需要共享签名和预算。
 - v2 的文件上传、报告下载地址和旧桌面入口已停用。现有 .env、output 及历史 Git 记录都可保留。
 

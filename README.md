@@ -14,11 +14,15 @@ TasteScope 将 Steam 游戏库和 Bangumi 动画收藏整理成可交互的个�
 
 | 入口 | Bangumi | Steam | 适合场景 |
 | --- | --- | --- | --- |
-| [在线版](https://jerryvon39.github.io/TasteScope/) | [直接查询](https://jerryvon39.github.io/TasteScope/#bangumi) | [官方登录或导入 JSON](https://jerryvon39.github.io/TasteScope/#steam) | 免安装，报告在浏览器生成 |
+| [在线版](https://jerryvon39.github.io/TasteScope/) | [直接查询](https://jerryvon39.github.io/TasteScope/#bangumi) | [公开查询、本人登录或导入 JSON](https://jerryvon39.github.io/TasteScope/#steam) | 免安装，报告在浏览器生成 |
 | `start-pages.bat` | 浏览器直连 | 导入 JSON | 预览 GitHub Pages 静态站，无需 Flask 或 Redis |
 | `start.bat` | Python 查询 | 在线查询、类型分析、导出 JSON | 本地完整分析和分平台保存 |
 
-在线版默认打开 Bangumi。在 Steam 页通过官方登录确认身份，返回后点“生成我的报告”。也可以导入本地版的游戏库。参见 [构建、导入与发布说明](docs/PAGES.md)。
+在线版默认打开 Bangumi。Steam 页支持查询公开游戏库，也可通过官方登录确认身份后点“生成我的报告”，或导入游戏库 JSON。参见 [构建、导入与发布说明](docs/PAGES.md)。
+
+**免登录查询**　支持 17 位 SteamID64、自定义名称（如 `Hoshinagi_Shijima`）或 `steamcommunity.com/id/...`、`steamcommunity.com/profiles/...` 主页链接。每次查询一个账号，不支持显示昵称模糊搜索。个人资料和游戏详情均需公开。登录按钮仍只查询本人，JSON 文件在浏览器解析。无法排除密钥持有者或好友专属视角时，公开查询会拒绝返回数据。
+
+在 Windows 上运行 `start.bat` 可使用本机直接查询和 JSON 导入。本机直查使用自己的密钥，只监听回环地址。纯静态预览不连接正式 Worker。托管版的三个入口已在本地 HTTPS、Redis 和 Workerd 测试环境中验证，详见 [公开查询配置和限制](docs/WORKERS.md#公开游戏库查询)。
 
 ## 本地使用
 
@@ -133,6 +137,6 @@ Steam 对比库内应用与已识别游戏数量，并累计两端时长均可�
 
 ## 可选的 Flask 公网版
 
-根目录 `app.py` 是独立的 Vercel 入口。前端源码位于 `public/`。公网版使用 Steam 官方身份验证，登录后只允许为本人生成报告。Bangumi 的公开收藏可直接查询。报告仅在浏览器中生成，不提供文件上传或服务器保存。
+根目录 `app.py` 是独立的 Vercel 入口。前端源码位于 `public/`。公网版支持独立的 Steam 公开查询、本人登录和 JSON 导入。Bangumi 的公开收藏可直接查询。报告仅在浏览器中生成，不提供文件上传或服务器保存。
 
 公网部署需要配置签名密钥、正式来源、数据处理地区、Bangumi 开发者标识及共享 Redis。未设置 Steam API Key 时关闭在线 Steam 登录。保留本地版不依赖 Redis 的启动方式。完整说明见 [Workers 部署手册](docs/WORKERS.md)。当前 [GitHub Pages 站点](https://jerryvon39.github.io/TasteScope/) 由 GitHub Pages 和 Cloudflare Workers 提供，不需要这套服务端配置。

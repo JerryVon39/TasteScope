@@ -1,7 +1,7 @@
 """只读业务 API。签名限制商店补充查询的范围和有效期。"""
 
 import time
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 
 from flask import Blueprint, Response, current_app, request, session
 from itsdangerous import BadSignature, URLSafeTimedSerializer
@@ -9,7 +9,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from ..clients.bangumi import COLLECTION_LIMIT, BangumiClient, subject
 from ..clients.steam import SteamClient
 from ..errors import AppError
-from ..services.steam_service import summary
+from ..services.steam_service import PRIVATE_LIBRARY, guest_id, summary
 from .identity import require_user
 
 bp = Blueprint("api", __name__, url_prefix="/api/v3")
@@ -39,29 +39,39 @@ def account():
     return require_user()
 
 
-def steam():
+def steam(*, reader_key=None, deadline=None):
     cfg = settings()
     if not cfg.has_api_key:
         if current_app.extensions.get("shared"):
             raise AppError("Steam 功能暂未开放。", 503)
         raise AppError("尚未配置 Steam 密钥。请在 .env 中填写 STEAM_API_KEY 并重启。", 503)
     client = SteamClient(
-        cfg.api_key,
+        reader_key or cfg.api_key,
         proxies=cfg.proxies,
         timeout=min(10, cfg.timeout),
-        attempts=2,
+        attempts=1 if reader_key else 2,
         before_request=current_app.extensions["steam_budget"],
-        deadline=time.monotonic() + 55,
+        deadline=deadline or time.monotonic() + 55,
     )
 
     if current_app.extensions.get("shared"):
         client.session.trust_env = False
+    if reader_key:
+        shared = current_app.extensions["shared"]
+
+        def guest_call():
+            shared.limit("guest-web", 45000, 86400)
+            shared.steam_call()
+
+        client.before_request = guest_call
     return client
 
 
-def signer():
+def signer(guest_source=None):
     salt = "steam-games"
-    if current_app.extensions.get("shared"):
+    if guest_source:
+        salt = "steam-guest-games:" + guest_source
+    elif current_app.extensions.get("shared"):
         salt += ":" + session["sid"]
     return URLSafeTimedSerializer(current_app.secret_key, salt=salt)
 
@@ -79,22 +89,69 @@ def profile():
     client = steam()
     with client.session, lock:
         result = summary(client, q)
+    return signed_result(result)
+
+
+def signed_result(result, guest_source=None):
     games = sorted(result["games"] or [], key=lambda item: -(item["minutes"] or 0))
     top = [item["id"] for item in games if item["minutes"]][:30]
-    return {"ok": True, **result, "ticket": signer().dumps(top) if top else None}
+    return {"ok": True, **result, "ticket": signer(guest_source).dumps(top) if top else None}
+
+
+def guest_access():
+    shared = current_app.extensions.get("shared")
+    if not shared or not current_app.extensions.get("guest_readers") or not settings().has_api_key:
+        raise AppError("公开库查询尚未配置，请使用 Steam 登录或导入 JSON。", 503)
+    if request.query_string or "Authorization" in request.headers:
+        raise AppError("请单独提交公开查询。")
+    return shared, shared.source()
+
+
+@bp.post("/steam/guest-summary")
+def guest_profile():
+    shared, source = guest_access()
+    shared.limit("guest-ip:" + source, 4)
+    shared.limit("guest-day:" + source, 40, 86400)
+    shared.limit("guest-global", 60)
+    if set(body()) != {"q"}:
+        raise AppError("每次只能查询一个账号。")
+    q = query()
+    deadline = time.monotonic() + 55
+    with ExitStack() as stack:
+        uid = None
+        for owner, key in current_app.extensions["guest_readers"]:
+            client = steam(reader_key=key, deadline=deadline)
+            stack.enter_context(client.session)
+            if uid is None:
+                uid = guest_id(client, q)
+                target = shared.digest(uid)
+                shared.limit("guest-repeat:" + target, 1, 10)
+                shared.limit("guest-target:" + target, 4)
+                stack.enter_context(shared.exclusive("guest-summary:" + target, 65))
+            if owner != uid and not client.is_friend(owner, uid):
+                return signed_result(summary(client, uid, guest=True), source)
+    raise AppError(PRIVATE_LIBRARY, 403)
 
 
 @bp.post("/steam/genres")
-def genres():
-    account()
+@bp.post("/steam/guest-genres", defaults={"guest": True})
+def genres(guest=False):
+    source = None
+    if guest:
+        shared, source = guest_access()
+        shared.limit("guest-store:" + source, 36)
+    else:
+        account()
     data = body()
     try:
-        allowed = signer().loads(str(data.get("ticket", "")), max_age=1800)
+        allowed = signer(source).loads(str(data.get("ticket", "")), max_age=900 if guest else 1800)
     except BadSignature:
         raise AppError("分析凭证无效或过期，请重新查询。", 403) from None
     appid = data.get("id")
     if type(appid) is not int or appid not in allowed:
         raise AppError("游戏不在本次分析范围内。", 403)
+    if guest:
+        shared.limit("guest-store-global", 75)
     client = steam()
     with client.session:
         shared = current_app.extensions.get("shared")

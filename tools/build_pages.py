@@ -91,6 +91,10 @@ def site_files(worker_url=None):
                 "/api/v3",
                 "/api/auth",
                 "STEAM_API_KEY",
+                "STEAM_GUEST_API_KEY",
+                "STEAM_KEY_OWNER_ID",
+                "STEAM_GUEST_OWNER_ID",
+                "TOKEN_KEY",
                 "REDIS_URL",
                 "DATIAOCHA_SECRET_KEY",
             )

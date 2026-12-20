@@ -59,6 +59,7 @@ def _base_app(settings: Settings, *, local: bool, public: bool):
     register_error_handlers(app)
     app.register_blueprint(bp)
     budget = Budget(180, 60)
+    local_steam = Budget(6, 60)
     writes = Budget(15, 60)
     concurrent = BoundedSemaphore(8)
 
@@ -82,6 +83,8 @@ def _base_app(settings: Settings, *, local: bool, public: bool):
                 request.max_content_length = 8192
             if not public:
                 budget()
+                if request.endpoint == "api.profile":
+                    local_steam()
             if not concurrent.acquire(blocking=False):
                 raise AppError("当前查询过多，请稍后再试。", 429)
             request.environ["dtc.active"] = True
@@ -118,6 +121,7 @@ def _base_app(settings: Settings, *, local: bool, public: bool):
 
             extra = {
                 "logged_in": bool(session_id()),
+                "steamGuest": bool(app.extensions.get("guest_readers")) and settings.has_api_key,
                 "repository": app.config["REPOSITORY"],
                 "regions": app.config["DATA_REGIONS"],
             }

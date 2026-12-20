@@ -18,19 +18,28 @@ pytestmark = pytest.mark.e2e
 
 
 @pytest.fixture
-def online(config, store, monkeypatch, browser):
+def online(config, store, monkeypatch, browser, request):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     base = f"https://127.0.0.1:{port}"
     config["DATIAOCHA_SITE_URL"] = base
+    if getattr(request, "param", True):
+        config["STEAM_KEY_OWNER_ID"] = "76561198000000002"
     app = create_public_app(config, store=store)
     monkeypatch.setattr(
         "datiaocha.web.identity.verified_by_steam", lambda p: p.get("openid.sig") == "fake"
     )
     monkeypatch.setattr(
-        SteamClient, "get_player_summaries", lambda self, uid: {"personaname": "Public tester"}
+        SteamClient,
+        "get_player_summaries",
+        lambda self, uid: {
+            "personaname": "Public tester",
+            "steamid": uid,
+            "communityvisibilitystate": 3,
+        },
     )
+    monkeypatch.setattr(SteamClient, "is_friend", lambda *_: False)
     monkeypatch.setattr(
         SteamClient,
         "get_owned_games",
@@ -97,9 +106,11 @@ def online(config, store, monkeypatch, browser):
         httpd.server_close()
 
 
+@pytest.mark.parametrize("online", [False], indirect=True)
 def test_public_steam(online):
     p = online
     expect(p.locator("#q")).to_be_hidden()
+    expect(p.locator("#chooseFile")).to_be_visible()
     p.click("#identityAction")
     expect(p.locator("#identityAction")).to_contain_text("生成我的报告")
     p.click("#identityAction")
@@ -119,6 +130,37 @@ def test_public_steam(online):
     expect(p.locator(".identity")).not_to_contain_text("Public tester")
     p.reload()
     expect(p.locator("#logout")).to_be_hidden()
+
+
+def test_guest_rate_limit_keeps_login_and_json_available(online):
+    p = online
+    expect(p.locator("#q")).to_be_visible()
+    expect(p.locator("#identityAction")).to_be_visible()
+    expect(p.locator("#chooseFile")).to_be_visible()
+    p.fill("#q", "76561198000000003")
+    p.click("#submit")
+    expect(p.locator(".identity")).to_contain_text("公开查询")
+    p.click("#extend")
+    expect(p.locator(".panels")).to_contain_text("动作")
+    p.click("#submit")
+    expect(p.locator("#retry")).to_contain_text("等待")
+    expect(p.locator("#submit")).to_be_disabled()
+    expect(p.locator("#identityAction")).to_be_enabled()
+    p.set_input_files(
+        "#steamFile",
+        {
+            "name": "offline.json",
+            "mimeType": "application/json",
+            "buffer": b'{"response":{"game_count":0}}',
+        },
+    )
+    expect(p.locator(".identity")).to_contain_text("JSON 导入")
+    expect(p.locator("#submit")).to_be_disabled()
+    p.click("#identityAction")
+    expect(p.locator("#identityAction")).to_contain_text("生成我的报告")
+    p.click("#identityAction")
+    expect(p.locator(".identity h2")).to_contain_text("Public tester")
+    expect(p.locator(".detail")).not_to_contain_text("公开查询")
 
 
 def test_public_bangumi_and_policy(online):

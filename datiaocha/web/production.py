@@ -9,6 +9,7 @@ from flask import request
 
 from .. import __version__
 from ..errors import AppError
+from ..services.steam_service import valid_steam_id
 from ..settings import Settings
 from . import _base_app
 from .identity import SESSION_TTL, auth
@@ -57,6 +58,14 @@ def create_public_app(env=None, *, store=None):
     if not countries:
         raise RuntimeError("请配置 DATIAOCHA_DATA_REGIONS 说明数据处理地区")
     app = _base_app(settings, local=False, public=True)
+    readers = []
+    for owner, token in (
+        (env.get("STEAM_GUEST_OWNER_ID"), env.get("STEAM_GUEST_API_KEY", "").strip()),
+        (env.get("STEAM_KEY_OWNER_ID"), settings.api_key),
+    ):
+        if valid_steam_id(owner) and token and token not in {key for _, key in readers}:
+            readers.append((owner, token))
+    app.extensions["guest_readers"] = readers
     app.config.update(
         SECRET_KEY=secret,
         SITE_URL=site,

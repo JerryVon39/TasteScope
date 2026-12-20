@@ -124,7 +124,7 @@ function games(result) {
   const seen = new Set(),
     rows = []
   for (const g of result.games) {
-    if (!Number.isSafeInteger(g?.appid) || g.appid <= 0 || seen.has(g.appid)) return null
+    if (!Number.isSafeInteger(g?.appid) || g.appid <= 0 || g.appid > 4294967295 || seen.has(g.appid)) return null
     seen.add(g.appid)
     rows.push({
       id: g.appid,
@@ -135,35 +135,113 @@ function games(result) {
   }
   return rows
 }
-async function summary(uid, secret, fetcher) {
-  async function call(method, opts) {
+function steamAPI(secret, fetcher) {
+  return async (method, opts) => {
     const u = new URL('https://api.steampowered.com/' + method + '/')
     u.search = new URLSearchParams({ ...opts, key: secret })
     const res = await fetcher(u.href, { redirect: 'manual', signal: AbortSignal.timeout(12000) })
     if (res.status === 429) throw new Problem(429, 'Steam 正在限流，请稍后重试。', 60)
     check(res.ok, 502, 'Steam 暂时无法访问。')
-    return (await res.json()).response
+    const body = await res.json()
+    return method === 'ISteamUser/GetFriendList/v1' ? body.friendslist : body.response
   }
-  const [profile, owned, recent] = await Promise.allSettled([
-    call('ISteamUser/GetPlayerSummaries/v2', { steamids: uid }),
-    call('IPlayerService/GetOwnedGames/v1', {
+}
+const privateLibrary = '无法确认该游戏库公开可见。请检查个人资料和游戏详情的公开设置。'
+const steamID = (value) =>
+  typeof value === 'string' && /^\d{17}$/.test(value) &&
+  BigInt(value) > 76561197960265728n && BigInt(value) <= 76561202255233023n
+
+function guestQuery(value) {
+  check(typeof value === 'string' && value.length <= 256, 400, '请输入单个 Steam 账号。')
+  const q = value.trim()
+  const link = /^(?:https?:\/\/)?(?:www\.)?steamcommunity\.com\/(id|profiles)\/([a-z0-9_-]{1,64})\/?(?:[?#].*)?$/i.exec(q)
+  const name = link ? link[2] : q
+  const kind = link?.[1].toLowerCase()
+  check(/^[a-zA-Z0-9_-]{1,64}$/.test(name), 400, '请输入 SteamID64、自定义名称或 Steam 个人主页链接。')
+  if (kind === 'profiles' || (!kind && /^\d{17}$/.test(name))) {
+    check(steamID(name), 400, 'SteamID64 格式不正确。')
+    return { uid: name }
+  }
+  return { vanity: name }
+}
+
+function guestReaders(env) {
+  const readers = []
+  if (env.STEAM_GUEST_API_KEY && steamID(env.STEAM_GUEST_OWNER_ID))
+    readers.push([env.STEAM_GUEST_OWNER_ID, env.STEAM_GUEST_API_KEY])
+  if (steamID(env.STEAM_KEY_OWNER_ID) && !readers.some(([, key]) => key === env.STEAM_API_KEY))
+    readers.push([env.STEAM_KEY_OWNER_ID, env.STEAM_API_KEY])
+  return readers
+}
+
+async function guestSummary(q, env, fetcher, reserve) {
+  const readers = guestReaders(env)
+  check(readers.length, 503, '公开库查询尚未配置，请使用 Steam 登录或导入 JSON。')
+  let { uid, vanity } = guestQuery(q)
+  // 先预留所有可能发出的请求，包括名称解析和可见性检查。
+  await reserve('guest-summary', null, 3 + readers.length + Number(Boolean(vanity)))
+  if (vanity) {
+    const resolved = await steamAPI(readers[0][1], fetcher)('ISteamUser/ResolveVanityURL/v1', {
+      vanityurl: vanity,
+    })
+    check(resolved?.success === 1, 404, '未找到该 Steam 自定义名称。')
+    uid = resolved.steamid
+    check(steamID(uid), 502, 'Steam 返回了无效账号。')
+  }
+  await reserve('guest-target', { uid })
+  // A key can see more than an anonymous visitor. Never use a self or friend view.
+  for (const [owner, secret] of readers) {
+    if (owner === uid) continue
+    const call = steamAPI(secret, fetcher)
+    const list = await call('ISteamUser/GetFriendList/v1', { steamid: owner, relationship: 'friend' })
+    check(Array.isArray(list?.friends) && list.friends.every((f) => steamID(f?.steamid)), 502,
+      '暂时无法验证公开可见性。')
+    if (list.friends.some((f) => f.steamid === uid)) continue
+    return summary(uid, call, true)
+  }
+  throw new Problem(403, privateLibrary)
+}
+
+async function summary(uid, call, guest = false) {
+  const profile = () => call('ISteamUser/GetPlayerSummaries/v2', { steamids: uid })
+  const library = () => call('IPlayerService/GetOwnedGames/v1', {
       steamid: uid,
       include_appinfo: 'true',
       include_played_free_games: 'true',
-    }),
-    call('IPlayerService/GetRecentlyPlayedGames/v1', { steamid: uid }),
-  ])
-  if (profile.status === 'rejected') throw profile.reason
-  const p = profile.value?.players?.[0]
+    })
+  const activity = () => call('IPlayerService/GetRecentlyPlayedGames/v1', { steamid: uid })
+  let p, owned, recent
+  if (guest) {
+    p = (await profile())?.players?.[0]
+    check(p && p.steamid === uid && p.communityvisibilitystate === 3, 403, privateLibrary)
+    const raw = await library()
+    check(raw && (Array.isArray(raw.games) || raw.game_count === 0), 403, privateLibrary)
+    owned = games(raw)
+    check(owned && owned.length <= 50000, 502, 'Steam 返回的游戏库不完整或过大。')
+    // Only recent activity is optional; a failed library request above always stops the query.
+    recent = games(await activity().catch(() => null))
+    if (recent) {
+      const visible = new Set(owned.map((g) => g.id))
+      recent = recent.filter((g) => visible.has(g.id))
+    }
+  } else {
+    const [player, libraryResult, activityResult] = await Promise.allSettled([profile(), library(), activity()])
+    if (player.status === 'rejected') throw player.reason
+    p = player.value?.players?.[0]
+    owned = games(libraryResult.value)
+    recent = games(activityResult.value)
+  }
   check(p?.steamid === uid && typeof p.personaname === 'string', 502, '未能获取当前账号的资料。')
   const data = {
     id: uid,
     name: p.personaname,
     avatar: p.avatarfull,
-    created: duration(p.timecreated),
-    country: p.loccountrycode,
-    games: games(owned.value),
-    recent: games(recent.value),
+    ...(guest ? { guest: true } : {
+      created: p.timecreated < 253402300800 ? duration(p.timecreated) : null,
+      country: p.loccountrycode,
+    }),
+    games: owned,
+    recent,
     warnings: [],
   }
   for (const [k, title, field] of [
@@ -175,6 +253,22 @@ async function summary(uid, secret, fetcher) {
       data.warnings.push(title + '存在缺失时长，仅统计可见记录。')
   }
   return data
+}
+function topGames(result) {
+  return (result.games || [])
+    .filter((g) => g.minutes > 0)
+    .sort((a, b) => b.minutes - a.minutes)
+    .slice(0, 30)
+    .map((g) => g.id)
+}
+
+function guestSource(req) {
+  const raw = req.headers.get('CF-Connecting-IP') || 'local'
+  if (!raw.includes(':')) return raw
+  const parts = new URL('http://[' + raw + ']').hostname.slice(1, -1).split('::')
+  const left = parts[0] ? parts[0].split(':') : []
+  const right = parts[1] ? parts[1].split(':') : []
+  return [...left, ...Array(8 - left.length - right.length).fill('0'), ...right].slice(0, 4).join(':')
 }
 async function storeMetadata(appid, fetcher, ctx) {
   const url = `https://store.steampowered.com/api/appdetails?appids=${appid}&l=zh-cn`
@@ -221,7 +315,7 @@ async function execute(req, env, guard, fetcher, ctx) {
   if (req.method === 'GET' && action === 'health')
     return Response.json({ ok: true, configured: Boolean(env.STEAM_API_KEY && env.TOKEN_KEY) })
   check(
-    ['start', 'callback', 'exchange', 'logout', 'summary', 'genres'].includes(action),
+    ['start', 'callback', 'exchange', 'logout', 'summary', 'genres', 'guest-summary', 'guest-genres'].includes(action),
     404,
     '资源不存在。',
   )
@@ -235,11 +329,14 @@ async function execute(req, env, guard, fetcher, ctx) {
     false,
     ['encrypt', 'decrypt'],
   )
-  const ip = await hash('ip:' + env.TOKEN_KEY + ':' + (req.headers.get('CF-Connecting-IP') || 'local'))
-  async function reserve(action, session) {
+  const guest = action.startsWith('guest-')
+  const source = guest ? guestSource(req) : (req.headers.get('CF-Connecting-IP') || 'local')
+  const ip = await hash('ip:' + env.TOKEN_KEY + ':' + source)
+  async function reserve(action, session, cost) {
     const r = await guard.reserve({
       ip,
       action,
+      cost,
       session: session?.sid,
       user: session ? await hash('user:' + env.TOKEN_KEY + ':' + session.uid) : null,
     })
@@ -285,6 +382,20 @@ async function execute(req, env, guard, fetcher, ctx) {
     throw new Problem(400, '数据格式错误。')
   }
   check(data && typeof data === 'object' && !Array.isArray(data), 400, '数据格式错误。')
+  if (guest) {
+    check(!url.search && !req.headers.has('Authorization'), 400, '请单独提交公开查询。')
+    if (action === 'guest-summary') {
+      check(Object.keys(data).length === 1, 400, '每次只能查询一个账号。')
+      const result = await guestSummary(data.q, env, fetcher, reserve)
+      const ids = topGames(result)
+      result.ticket = ids.length ? await seal(key, 'guest-games', { ip, ids }, 900) : null
+      return Response.json({ ok: true, ...result })
+    }
+    const ticket = await open(key, 'guest-games', data.ticket, 403)
+    check(ticket.ip === ip && ticket.ids.includes(data.id), 403, '游戏不在本次公开报告范围内。')
+    await reserve('guest-genres')
+    return Response.json({ ok: true, ...(await storeMetadata(data.id, fetcher, ctx)) })
+  }
   if (action === 'exchange') {
     await reserve(action)
     const grant = await open(key, 'grant', data.code)
@@ -302,12 +413,8 @@ async function execute(req, env, guard, fetcher, ctx) {
   await reserve(action, session)
   if (action === 'logout') return Response.json({ ok: true })
   if (action === 'summary') {
-    const result = await summary(session.uid, env.STEAM_API_KEY, fetcher)
-    const ids = (result.games || [])
-      .filter((g) => g.minutes > 0)
-      .sort((a, b) => b.minutes - a.minutes)
-      .slice(0, 30)
-      .map((g) => g.id)
+    const result = await summary(session.uid, steamAPI(env.STEAM_API_KEY, fetcher))
+    const ids = topGames(result)
     result.ticket = ids.length ? await seal(key, 'games', { sid: session.sid, ids }, 1800) : null
     return Response.json({ ok: true, ...result })
   }

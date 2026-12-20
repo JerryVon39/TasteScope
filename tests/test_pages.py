@@ -97,7 +97,17 @@ def test_pages_safety(tmp_path):
     for blob in files.values():
         assert not any(
             word in blob
-            for word in [b"/api/health", b"/api/v3", b"/api/auth", b"STEAM_API_KEY", b"REDIS_URL"]
+            for word in [
+                b"/api/health",
+                b"/api/v3",
+                b"/api/auth",
+                b"STEAM_API_KEY",
+                b"REDIS_URL",
+                b"STEAM_KEY_OWNER_ID",
+                b"STEAM_GUEST_OWNER_ID",
+                b"STEAM_GUEST_API_KEY",
+                b"TOKEN_KEY",
+            ]
         )
     assert b"connect-src 'self' https://api.bgm.tv" in files["index.html"]
     assert b'src="./js/main.js"' in files["index.html"]
@@ -423,7 +433,23 @@ def test_steam_worker_redirect_and_logout(browser, pages_site, logout_status):
             )
         assert req.method == "POST"
         assert "cookie" not in req.headers
-        if parsed.path == "/exchange":
+        if parsed.path == "/guest-summary":
+            assert "authorization" not in req.headers
+            assert req.post_data_json == {"q": "guest"}
+            result = {
+                "id": "76561198000000003",
+                "name": "Guest Test",
+                "guest": True,
+                "games": [{"id": 5, "title": "Public game", "minutes": 180}],
+                "recent": [],
+                "ticket": "guest-ticket",
+                "warnings": [],
+            }
+        elif parsed.path == "/guest-genres":
+            assert "authorization" not in req.headers
+            assert req.post_data_json == {"id": 5, "ticket": "guest-ticket"}
+            result = {"genres": ["公开分类"], "appType": "game"}
+        elif parsed.path == "/exchange":
             assert "authorization" not in req.headers
             body = req.post_data_json
             assert body["code"] == "test-code"
@@ -459,10 +485,24 @@ def test_steam_worker_redirect_and_logout(browser, pages_site, logout_status):
     context.route("**/*", handle)
     page.goto(pages_site + "#steam")
     expect(page.locator("#identityAction")).to_contain_text("通过 Steam 登录")
+    page.set_viewport_size({"width": 360, "height": 800})
+    expect(page.locator("#lookup")).to_be_visible()
+    expect(page.locator("#chooseFile")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.fill("#q", "guest")
+    page.click("#submit")
+    expect(page.locator(".identity")).to_contain_text("Guest Test")
+    expect(page.locator(".detail")).to_contain_text("公开查询")
+    page.click("#extend")
+    expect(page.locator(".panels")).to_contain_text("公开分类")
     page.click("#identityAction")
     expect(page.locator("#identityAction")).to_contain_text("生成我的报告")
     assert page.url == pages_site + "#steam"
     assert not page.evaluate("JSON.stringify(sessionStorage).includes('temporary-test')")
+    page.fill("#q", "guest")
+    page.click("#submit")
+    expect(page.locator(".identity")).to_contain_text("Guest Test")
+    expect(page.locator("#identityAction")).to_contain_text("生成我的报告")
     page.click("#identityAction")
     expect(page.locator(".identity")).to_contain_text("Worker Test")
     page.click("#extend")
@@ -473,7 +513,16 @@ def test_steam_worker_redirect_and_logout(browser, pages_site, logout_status):
     if logout_status != 200:
         expect(page.locator("#message")).to_contain_text("未能确认服务端撤销")
     expect(page.locator(".identity")).not_to_contain_text("Worker Test")
-    assert calls == ["/start", "/exchange", "/summary", "/genres", "/logout"]
+    assert calls == [
+        "/guest-summary",
+        "/guest-genres",
+        "/start",
+        "/exchange",
+        "/guest-summary",
+        "/summary",
+        "/genres",
+        "/logout",
+    ]
     if logout_status != 200:
         page.click("#identityAction")
         expect(page.locator("#identityAction")).to_contain_text("生成我的报告")

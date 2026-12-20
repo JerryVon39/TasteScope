@@ -11,7 +11,7 @@
 | 用途 | 启动入口 | 账号和存储 |
 | --- | --- | --- |
 | 本机 | `start.bat` 或 `python -m datiaocha --open` | 只监听回环地址。可查询公开 SteamID，保留 output 保存。无需 Redis |
-| 公网 | 根目录 `app.py` 的 `app`，Vercel Flask 预设 | 仅本人可查询 Steam，Bangumi 可匿名查询，完全不注册写盘路由。需要共享 Redis |
+| 公网 | 根目录 `app.py` 的 `app`，Vercel Flask 预设 | Steam 支持可选公开查询及本人登录，Bangumi 可匿名查询，完全不注册写盘路由。需要共享 Redis |
 | 自动验收 | `scripts/test.bat` | 本地临时 HTTPS、独立 Redis、模拟外部平台与身份验证，测试后关闭 |
 
 静态资源统一放在 `public/`。在线页面与 API 使用同一 HTTPS 来源，所有静态文件均可被访客读取。不要将配置、报告或密钥放进该目录。后端入口从进程环境读取设置，不主动加载 .env。Vercel 不需要运行 start.bat、Gunicorn、npm build 或本地开发服务器。
@@ -44,6 +44,8 @@
 | REDIS_URL | 必填，独立 Redis 实例的 rediss 连接串 |
 | BANGUMI_DEVELOPER | 必填，维护者的公开开发者标识。用于官方 API 的 User-Agent，仅字母、数字、下划线和连字符 |
 | DATIAOCHA_DATA_REGIONS | 必填，面向用户公开。根据 Vercel、Redis、备份和日志实际情况填写数据处理国家或地区，不要填写猜测值 |
+| STEAM_KEY_OWNER_ID | 主密钥所属账号的真实 SteamID64。显式配置后，主密钥才能参与访客查询 |
+| STEAM_GUEST_API_KEY、STEAM_GUEST_OWNER_ID | 可选，成对设置独立读取密钥及所属账号，优先于主密钥。详见 [公开游戏库查询](WORKERS.md#公开游戏库查询) |
 | STEAM_API_KEY | 可选，留空会关闭线上 Steam 查询，保留示例及 Bangumi。上线前核对密钥对应的应用、域名和配额 |
 | DATIAOCHA_REPOSITORY | 默认指向 JerryVon39/TasteScope。自托管时可改为自己的 GitHub 仓库地址，显式设为空字符串可隐藏公网版项目与反馈链接 |
 | DATIAOCHA_NAMESPACE | 可选，默认 production。共享同一个 Steam Key 的实例必须共享同一个配额库和命名空间 |
@@ -62,7 +64,7 @@ Vercel 上启用平台提供的系统环境变量，使 `VERCEL=1`。应用在�
 
 ## 五、当前保护边界
 
-- 公网接口只接受同源 JSON POST，Steam 身份回调与健康检查使用 GET。服务端核对 Steam 身份、返回地址、签名字段、时效、一次性状态和 nonce，随后直连 Steam 验证签名。安全 Cookie 使用 HttpOnly、Secure、SameSite=Lax，Steam 查询仅按当前身份发起。类型凭证绑定会话，30 分钟后过期。
+- 公网接口只接受同源 JSON POST，Steam 身份回调与健康检查使用 GET。服务端核对 Steam 身份、返回地址、签名字段、时效、一次性状态和 nonce，随后直连 Steam 验证签名。安全 Cookie 使用 HttpOnly、Secure、SameSite=Lax，本人查询凭证绑定会话，30 分钟后过期。访客查询不使用 Cookie，补全凭证绑定访问来源，15 分钟后过期。未配置读取身份时不显示访客输入框。
 - 默认同一来源每分钟 120 次受控请求、12 次认证相关请求、10 次 Steam 基础查询，同一账号每分钟最多 6 次基础查询。全站 Bangumi 每分钟 600 次，未缓存的商店补充请求每分钟 120 次。Steam Web API 滑动 24 小时最多 90,000 次，重试也计入。每个进程同时最多处理 8 个 POST。
 - 单次公网 JSON 请求最多 8 KiB，普通响应超过 4,200,000 字节时提示转用本机版。相同账号的并发基础查询会被短暂拒绝，客户端收到 429 后遵守重试时间。若遇到持续滥用，应在平台入口配置额外的流量保护，减少请求进入函数和数据库。
 - 本地自动化不会发布或连接真实 Vercel、GitHub、托管 Redis，也不会使用真实用户执行 Steam 登录。上线后还需在实际环境完成以上验收。

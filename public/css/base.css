@@ -1214,8 +1214,16 @@ footer {
   padding: 13px 22px;
 }
 #steamInfo {
-  color: var(--ink);
+  margin-top: 16px;
+  color: var(--dim);
+  font-size: 14px;
   max-width: 36em;
+}
+#importArea {
+  margin-top: 14px;
+}
+#searchLabel {
+  white-space: nowrap;
 }
 #policy p {
   color: var(--dim);

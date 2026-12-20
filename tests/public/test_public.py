@@ -21,10 +21,176 @@ ID = "76561198000000001"
 COOKIE = "__Host-dtc"
 QUERY = "/api/v3/steam/summary"
 LOGIN = "/api/auth/login"
+GUEST = "/api/v3/steam/guest-summary"
+GUEST_GENRES = "/api/v3/steam/guest-genres"
+OWNER = "76561198000000002"
 
 
 def post(c, path, payload=None, **headers):
     return c.post(path, base_url=BASE, json=payload or {}, headers={"Origin": BASE, **headers})
+
+
+@pytest.fixture
+def guest_site(config, store):
+    config["STEAM_KEY_OWNER_ID"] = OWNER
+    return create_public_app(config, store=store)
+
+
+def mock_guest(mock, *, friends=None, visibility=3, owned=None, identifier=ID):
+    api = "https://api.steampowered.com/"
+    mock.get(
+        api + "ISteamUser/ResolveVanityURL/v1/", json={"response": {"success": 1, "steamid": ID}}
+    )
+    mock.get(api + "ISteamUser/GetFriendList/v1/", json={"friendslist": {"friends": friends or []}})
+    mock.get(
+        api + "ISteamUser/GetPlayerSummaries/v2/",
+        json={
+            "response": {
+                "players": [
+                    {
+                        "steamid": identifier,
+                        "personaname": "Visible",
+                        "communityvisibilitystate": visibility,
+                        "timecreated": 123,
+                        "loccountrycode": "ZZ",
+                    }
+                ]
+            }
+        },
+    )
+    games = {"game_count": 1, "games": [{"appid": 730, "name": "Test", "playtime_forever": 100}]}
+    mock.get(
+        api + "IPlayerService/GetOwnedGames/v1/",
+        json={"response": games if owned is None else owned},
+    )
+    mock.get(
+        api + "IPlayerService/GetRecentlyPlayedGames/v1/",
+        json={
+            "response": {
+                "games": [{"appid": 730, "playtime_2weeks": 10}, {"appid": 999, "name": "Hidden"}]
+            }
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        ID,
+        "Example",
+        "steamcommunity.com/id/Example/",
+        "https://steamcommunity.com/profiles/" + ID + "/?l=english",
+    ],
+)
+def test_guest_public_and_ticket_isolation(guest_site, q, store, monkeypatch):
+    c = guest_site.test_client()
+    assert c.get("/api/health", base_url=BASE).json["steamGuest"]
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as mock:
+        mock_guest(mock)
+        response = post(c, GUEST, {"q": q})
+        assert response.status_code == 200
+        assert all("Cookie" not in call.request.headers for call in mock.calls)
+        assert len(mock.calls) == (5 if "Example" in q else 4)
+    report = response.json
+    assert report["guest"] and report["name"] == "Visible"
+    assert report["id"] == ID and report["games"][0]["minutes"] == 100
+    assert len(report["recent"]) == 1 and "Hidden" not in response.text
+    assert "country" not in report and "created" not in report
+    assert "test-only" not in response.text and OWNER not in response.text
+    assert "no-store" in response.headers["Cache-Control"] and "Set-Cookie" not in response.headers
+    data = {"id": 730, "ticket": report["ticket"]}
+    monkeypatch.setattr(
+        SteamClient,
+        "get_store_metadata",
+        lambda *_: {"genres": ["RPG"], "appType": "game", "cover": None},
+    )
+    assert post(c, GUEST_GENRES, data).json["genres"] == ["RPG"]
+    assert post(c, GUEST_GENRES, {**data, "id": 999}).status_code == 403
+    other = c.post(
+        GUEST_GENRES,
+        json=data,
+        base_url=BASE,
+        headers={"Origin": BASE},
+        environ_base={"REMOTE_ADDR": "192.0.2.1"},
+    )
+    assert other.status_code == 403
+    assert post(c, QUERY, {"q": ID}).status_code == 401
+    signed_in(c)
+    assert post(c, "/api/v3/steam/genres", data).status_code == 403
+    keys = store.keys(guest_site.extensions["shared"].prefix + "*")
+    assert not any(ID in key or "Example" in key or "127.0.0.1" in key for key in keys)
+
+
+@pytest.mark.parametrize(
+    "params,status",
+    [
+        ({"friends": [{"steamid": ID}]}, 403),
+        ({"visibility": 2}, 403),
+        ({"identifier": OWNER}, 403),
+        ({"owned": {}}, 403),
+        ({"owned": {"game_count": 5, "games": []}}, 502),
+    ],
+)
+def test_guest_private_or_invalid_library(guest_site, params, status):
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as mock:
+        mock_guest(mock, **params)
+        r = post(guest_site.test_client(), GUEST, {"q": ID})
+        assert r.status_code == status
+        assert "games" not in r.json and "ticket" not in r.json and "Visible" not in r.text
+        assert not any("RecentlyPlayed" in call.request.url for call in mock.calls)
+
+
+def test_guest_config_and_owner_protection(public, guest_site):
+    assert post(public.test_client(), GUEST, {"q": ID}).status_code == 503
+    c = guest_site.test_client()
+    assert post(c, GUEST, {"q": OWNER}).status_code == 403
+    assert post(c, GUEST, {"q": "https://example.org/id/A"}).status_code == 400
+    assert post(c, GUEST, {"q": [ID, OWNER]}).status_code == 400
+    assert post(c, GUEST, {"q": ID, "extra": 1}).status_code == 400
+    assert post(c, GUEST, {"q": ID}, Origin="https://other.test").status_code == 403
+    assert post(c, GUEST, {"q": ID}, Authorization="invalid").status_code == 400
+
+
+def test_guest_alternate_reader_and_missing_playtime(config, store):
+    config.update(
+        STEAM_GUEST_API_KEY="secondary-test-only",
+        STEAM_GUEST_OWNER_ID=ID,
+        STEAM_KEY_OWNER_ID=OWNER,
+    )
+    app = create_public_app(config, store=store)
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as mock:
+        mock_guest(mock, owned={"game_count": 1, "games": [{"appid": 730}]})
+        r = post(app.test_client(), GUEST, {"q": ID})
+        assert r.status_code == 200 and r.json["games"][0]["minutes"] is None
+        assert r.json["ticket"] is None and r.json["warnings"]
+        assert all("secondary-test-only" not in call.request.url for call in mock.calls)
+
+
+def test_guest_rejects_unconfirmed_friend_visibility(guest_site):
+    with responses.RequestsMock() as mock:
+        mock.get("https://api.steampowered.com/ISteamUser/GetFriendList/v1/", status=401)
+        response = post(guest_site.test_client(), GUEST, {"q": ID})
+        assert response.status_code == 502
+        assert len(mock.calls) == 1 and "games" not in response.json
+
+
+def test_guest_limits_shared_across_instances(config, store, guest_site):
+    c = guest_site.test_client()
+    second = create_public_app(config, store=store).test_client()
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as mock:
+        mock_guest(mock, owned={"game_count": 0})
+        assert post(c, GUEST, {"q": ID}).json["games"] == []
+        again = post(second, GUEST, {"q": "Example"})
+        assert again.status_code == 429 and 0 < int(again.headers["Retry-After"]) <= 10
+        assert len(mock.calls) == 5
+        for _ in range(2):
+            assert post(c, GUEST, {"q": ID}).status_code == 429
+        blocked = post(second, GUEST, {"q": OWNER})
+        assert blocked.status_code == 429 and int(blocked.headers["Retry-After"]) > 10
+        prefix = guest_site.extensions["shared"].prefix + "quota:"
+        assert store.zcard(prefix + "steam-web") == store.zcard(prefix + "guest-web") == 5
+    signed_in(c)
+    assert c.get("/api/health", base_url=BASE).json["logged_in"]
 
 
 def assertion(url):

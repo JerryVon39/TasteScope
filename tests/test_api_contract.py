@@ -197,7 +197,7 @@ def test_missing_key_and_limits(tmp_path):
     assert c.post(URL, json={"q": UID}).status_code == 503
     assert c.post(URL, json={"q": "a" * 9000}).status_code == 413
     assert c.post(URL, json=["x"]).status_code == 400
-    assert c.get("/api/health").json["version"] == "4.0.2"
+    assert c.get("/api/health").json["version"] == "4.1.0"
     assert c.get("/api/health").json["local"] is False
 
 
@@ -254,6 +254,17 @@ def test_limit_wait_time_separate_from_write_limit(client):
         assert client.post("/api/v3/local/save", json={}).status_code == 400
     res = client.post("/api/v3/local/save", json={})
     assert res.status_code == 429 and 0 < int(res.headers["Retry-After"]) <= 60
+    assert client.get("/api/health").status_code == 200
+
+
+@responses.activate
+def test_loopback_steam_summary_limit(client):
+    upstream({"game_count": 0}, {"total_count": 0})
+    for _ in range(6):
+        assert client.post(URL, json={"q": UID}).status_code == 200
+    blocked = client.post(URL, json={"q": UID})
+    assert blocked.status_code == 429 and 0 < int(blocked.headers["Retry-After"]) <= 60
+    assert len(responses.calls) == 18
     assert client.get("/api/health").status_code == 200
 
 

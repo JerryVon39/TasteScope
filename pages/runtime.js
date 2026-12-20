@@ -24,7 +24,8 @@ const encode = (bytes) =>
 async function steamRequest(action, body, signal) {
   if (!enabled) throw Error('当前未开启 Steam 在线服务，请导入 JSON。')
   const headers = { 'Content-Type': 'application/json' }
-  if (session) headers.Authorization = 'Bearer ' + session
+  const guest = action.startsWith('guest-')
+  if (session && !guest) headers.Authorization = 'Bearer ' + session
   const r = await fetch(worker + '/' + action, {
     method: 'POST',
     body: JSON.stringify(body),
@@ -36,7 +37,7 @@ async function steamRequest(action, body, signal) {
   })
   const data = await r.json()
   if (!r.ok || data.ok !== true) {
-    if (r.status === 401) session = ''
+    if (r.status === 401 && !guest) session = ''
     const err = Error(data.error || 'Steam 服务暂时不可用。')
     err.status = r.status
     if (r.status === 429) err.wait = delaySeconds(r.headers.get('Retry-After'))
@@ -46,12 +47,13 @@ async function steamRequest(action, body, signal) {
 }
 export async function health() {
   const info = {
-    version: '4.0.2',
+    version: '4.1.0',
     pages: true,
     local: false,
     bangumiRelay: enabled,
     public: enabled,
     steam: enabled,
+    steamGuest: enabled,
     logged_in: false,
   }
   if (!enabled) return info
@@ -274,6 +276,9 @@ async function get(path, signal, mode) {
 }
 export async function request(path, payload, signal) {
   const { q, offset, mode } = payload
+  if (enabled && path === 'steam/guest-summary') return steamRequest('guest-summary', { q }, signal)
+  if (enabled && path === 'steam/guest-genres')
+    return steamRequest('guest-genres', { ticket: payload.ticket, id: payload.id }, signal)
   if (enabled && path === 'steam/summary') return steamRequest('summary', {}, signal)
   if (enabled && path === 'steam/genres')
     return steamRequest('genres', { ticket: payload.ticket, id: payload.id }, signal)

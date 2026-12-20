@@ -37,6 +37,14 @@
         <div class="intro">
           <div class="eyebrow"><span></span><b id="kicker"></b></div>
           <h1 id="headline"></h1>
+          <form id="lookup" hidden>
+            <label for="q" data-icon="search"></label
+            ><input id="q" autocomplete="off" maxlength="256" required aria-label="账号或个人主页链接" />
+            <button class="primary" id="submit">
+              <span id="searchLabel">开始调查</span> <span data-icon="arrow"></span>
+            </button>
+          </form>
+          <p class="hint" id="hint"></p>
           <div id="steamAccess" hidden>
             <p id="steamInfo"></p>
             <div class="signin">
@@ -55,12 +63,6 @@
               <button id="howFile" class="policyLink">如何获取？</button>
             </div>
           </div>
-          <form id="lookup" hidden>
-            <label for="q" data-icon="search"></label
-            ><input id="q" autocomplete="off" maxlength="256" required aria-label="账号或个人主页链接" />
-            <button class="primary" id="submit">开始调查 <span data-icon="arrow"></span></button>
-          </form>
-          <p class="hint" id="hint"></p>
           <div id="bangumiConnection" class="bangumi-connection" hidden>
             <label for="bangumiRoute">Bangumi 线路</label>
             <select id="bangumiRoute">
@@ -150,7 +152,7 @@
       </div>
       <section id="dashboard" aria-label="调查结果"></section>
       <footer>
-        <span>TasteScope <small>v4.0.2</small></span
+        <span>TasteScope <small>v4.1.0</small></span
         ><span id="mode"></span>
         <button id="openShareCard" type="button">综合名片</button>
         <button id="openHistory">历史快照</button>

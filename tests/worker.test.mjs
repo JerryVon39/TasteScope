@@ -16,9 +16,11 @@ const origin = 'https://jerryvon39.github.io'
 const site = origin + '/TasteScope/'
 const OP = 'https://steamcommunity.com/openid/login'
 const uid = '76561198000000001'
+const owner = '76561198000000002'
 const verifier = randomBytes(32).toString('base64url')
 const challenge = createHash('sha256').update(verifier).digest('base64url')
-function setup(t, owned) {
+function setup(t, owned, options = {}) {
+  const { visibility = 3, friends = [], recent = { total_count: 0 } } = options
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
   const ledger = new Ledger({
@@ -34,6 +36,7 @@ function setup(t, owned) {
   const env = {
     TOKEN_KEY: randomBytes(48).toString('hex'),
     STEAM_API_KEY: 'private-key-placeholder',
+    STEAM_KEY_OWNER_ID: owner,
     SITE_URL: site,
   }
   const calls = []
@@ -48,10 +51,16 @@ function setup(t, owned) {
     const target = new URL(url)
     if (target.hostname === 'store.steampowered.com')
       return Response.json({ 1: { data: { genres: [{ description: '冒险' }] } } })
-    assert.equal(target.searchParams.get('key'), env.STEAM_API_KEY)
+    assert.ok([env.STEAM_API_KEY, env.STEAM_GUEST_API_KEY].includes(target.searchParams.get('key')))
+    if (target.pathname.includes('ResolveVanityURL'))
+      return Response.json({ response: { success: 1, steamid: uid } })
+    if (target.pathname.includes('GetFriendList')) {
+      assert.equal(target.searchParams.get('relationship'), 'friend')
+      return Response.json({ friendslist: { friends } })
+    }
     assert.equal(target.searchParams.get('steamids') || target.searchParams.get('steamid'), uid)
     const data = url.includes('GetPlayerSummaries')
-      ? { players: [{ steamid: uid, personaname: 'Player' }] }
+      ? { players: [{ steamid: uid, personaname: 'Player', communityvisibilitystate: visibility }] }
       : url.includes('GetOwnedGames')
         ? owned ?? {
             games: [
@@ -59,7 +68,7 @@ function setup(t, owned) {
               { appid: 2, name: 'B', playtime_forever: 0 },
             ],
           }
-        : { total_count: 0 }
+        : recent
     return Response.json({ response: data })
   }
   async function req(path, options = {}) {
@@ -68,7 +77,7 @@ function setup(t, owned) {
     assert.equal(res.headers.get('cache-control'), 'private, no-store')
     return res
   }
-  function post(path, data = {}, token = '', from = origin) {
+  function post(path, data = {}, token = '', from = origin, ip = '192.0.2.1') {
     const body = JSON.stringify(data)
     return req(path, {
       method: 'POST',
@@ -76,7 +85,8 @@ function setup(t, owned) {
         Origin: from,
         'Content-Type': 'application/json',
         'Content-Length': String(Buffer.byteLength(body)),
-        Authorization: 'Bearer ' + token,
+        'CF-Connecting-IP': ip,
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
       },
       body,
     })
@@ -197,7 +207,7 @@ test('bad OpenID data, cookie, nonce replay and rejected signatures', async (t) 
   f.reject()
   assert.equal(await (await f.begin())(), '#steam-failed')
 })
-test('CORS, no anonymous Steam access, service secrets required', async (t) => {
+test('CORS, personal Steam routes require login and service secrets', async (t) => {
   const f = setup(t)
   assert.equal(
     (await f.req('/summary', { method: 'OPTIONS', headers: { Origin: origin } })).headers.get(
@@ -211,6 +221,119 @@ test('CORS, no anonymous Steam access, service secrets required', async (t) => {
   assert.equal((await f.post('/summary')).status, 503)
   assert.equal(f.calls.length, 0)
 })
+
+test('Guest aliases resolve before target throttling. Tickets are scoped to source and public top games', async (t) => {
+  const f = setup(t, undefined, {recent: { games: [
+    {appid: 1, playtime_2weeks: 10}, {appid: 55, name: 'unlisted', playtime_2weeks: 9},
+  ]}})
+  const res = await f.post('/guest-summary', {q:'https://steamcommunity.com/id/Example/?l=english'})
+  assert.equal(res.status, 200)
+  const report = await res.json()
+  assert.equal(report.guest, true)
+  assert.equal(report.id, uid)
+  assert.equal(report.recent.length, 1)
+  assert.ok(!JSON.stringify(report).includes('unlisted'))
+  assert.equal(f.calls.length, 5)
+  const repeat = await f.post('/guest-summary', {q:uid}, '', origin, '192.0.2.2')
+  assert.equal(repeat.status, 429)
+  assert.equal(repeat.headers.get('Retry-After'), '10')
+  assert.equal(f.calls.length, 5)
+  const data = {ticket:report.ticket,id:1}
+  assert.equal((await f.post('/guest-genres', data)).status, 200)
+  assert.equal((await f.post('/guest-genres', {...data,id:2})).status, 403)
+  assert.equal((await f.post('/guest-genres', data, '', origin, '192.0.2.2')).status, 403)
+  const session = await f.login()
+  assert.equal((await f.post('/genres', data, session)).status, 403)
+  const self = await (await f.post('/summary', {}, session)).json()
+  assert.equal((await f.post('/guest-genres', {...data,ticket:self.ticket})).status, 403)
+  assert.equal((await f.post('/guest-summary', {q:uid}, session)).status, 400)
+  const stored = JSON.stringify(f.db.prepare('SELECT * FROM leases').all())
+  for (const s of [uid, owner, '192.0.2.1', 'Example', report.ticket]) assert.ok(!stored.includes(s))
+})
+
+test('Guest validation: single account, fixed domains and fail closed when owner missing', async (t) => {
+  const f = setup(t)
+  for (const q of [null, ' ', ['test'], 'Alice,Bob', 'https://other.test/id/example',
+    'https://steamcommunity.com/profiles/abc', '00000000000000000', 'a'.repeat(65)]) {
+    assert.equal((await f.post('/guest-summary', {q})).status, 400)
+  }
+  assert.equal((await f.post('/guest-summary', {q:uid, id:owner})).status, 400)
+  assert.equal((await f.post('/guest-summary', {q:uid}, '', 'https://example.com')).status, 403)
+  delete f.env.STEAM_KEY_OWNER_ID
+  assert.equal((await f.post('/guest-summary', {q:uid})).status, 503)
+  assert.equal(f.calls.length, 0)
+})
+
+test('Guest visibility: refuse privileged views, private profiles and unavailable libraries', async (t) => {
+  for (const [q, options, games, status] of [
+    [owner, {}, undefined, 403], [uid, {friends:[{steamid:uid}]}, undefined, 403],
+    [uid, {friends:null}, undefined, 502], [uid, {visibility:1}, undefined, 403],
+    [uid, {}, {}, 403], [uid, {}, {game_count:1,games:[]}, 502],
+  ]) {
+    const f = setup(t, games, options)
+    const response = await f.post('/guest-summary', {q})
+    assert.equal(response.status, status)
+    assert.ok(!Object.hasOwn(await response.json(),'games'))
+    assert.ok(!f.calls.some((url)=>url.includes('RecentlyPlayed')))
+  }
+  const empty = setup(t, {game_count:0})
+  assert.deepEqual((await (await empty.post('/guest-summary', {q:uid})).json()).games, [])
+  const hidden = setup(t, {game_count:1,games:[{appid:3}]})
+  const report = await (await hidden.post('/guest-summary', {q:uid})).json()
+  assert.equal(report.games[0].minutes, null)
+  assert.equal(report.ticket, null)
+  const dual = setup(t)
+  dual.env.STEAM_GUEST_API_KEY = 'secondary'
+  dual.env.STEAM_GUEST_OWNER_ID = uid
+  assert.equal((await dual.post('/guest-summary', {q:uid})).status,200)
+  assert.ok(dual.calls.every((url)=> !url.includes('secondary')))
+})
+
+test('Guest quotas share IPv6 /64 and total budget, protect authenticated capacity', async (t) => {
+  const f = setup(t)
+  const query = (n) => f.post('/guest-summary', {q:uid}, '', origin, '2001:db8:1:2::' + n)
+  for (let i=1;i<=4;i++) {
+    assert.equal((await query(i)).status,200)
+    f.advance(11)
+  }
+  const count = f.calls.length
+  assert.equal((await query(5)).status,429)
+  assert.equal(f.calls.length,count)
+  f.advance(61)
+  f.db.prepare("UPDATE leases SET value=45000 WHERE key GLOB 'guest-hour:*'").run()
+  assert.equal((await query(6)).status,429)
+  const token = await f.login()
+  assert.equal((await f.post('/summary', {}, token)).status,200)
+  f.db.prepare("UPDATE leases SET value=89999 WHERE key GLOB 'hour:*'").run()
+  assert.equal((await f.post('/summary', {}, token)).status,429)
+})
+test('Guest daily, target and shared quotas expire independently', async (t) => {
+  const f = setup(t)
+  const at = 1700000000
+  const reserve = (ip, time) => f.ledger.reserve({action:'guest-summary', cost:5, ip}, time).wait
+  for (let i=0;i<40;i++) assert.equal(reserve('A',at+i*61),0)
+  assert.ok(reserve('A',at+40*61)>80000)
+  assert.equal(reserve('A',at+86400),0)
+  for (let i=0;i<59;i++) assert.equal(reserve('other'+i,at+86400),0)
+  assert.equal(reserve('over',at+86400),60)
+  const lookup=(i)=>f.ledger.reserve({action:'guest-target',user:'same',ip:'ip'+i},at+i*11).wait
+  for(let i=0;i<4;i++) assert.equal(lookup(i),0)
+  assert.equal(lookup(4),16)
+  const store = (ip) => f.ledger.reserve({action:'guest-genres',ip},at).wait
+  for(let i=0;i<36;i++) assert.equal(store('store'),0)
+  assert.equal(store('store'),60)
+  assert.equal(store('other-store'),0)
+})
+
+test('Guest store ticket expires after 15 minutes',async(t)=>{
+  const f=setup(t)
+  const start=Date.now()
+  t.mock.method(Date,'now',()=>start)
+  const data=await (await f.post('/guest-summary',{q:uid})).json()
+  Date.now.mock.mockImplementation(()=>start+901000)
+  assert.equal((await f.post('/guest-genres',{ticket:data.ticket,id:1})).status,403)
+})
+
 test('per-account quota and expiring session', async (t) => {
   const f = setup(t),
     token = await f.login()

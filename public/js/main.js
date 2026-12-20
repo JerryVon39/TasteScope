@@ -64,7 +64,8 @@ applyTheme()
 
 async function api(path, payload, signal) {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), path === 'steam/summary' ? 65000 : 24000)
+  const timer = setTimeout(() => controller.abort(), path === 'steam/guest-summary' ? 80000 :
+    path === 'steam/summary' ? 65000 : 24000)
   const cancel = () => controller.abort()
   signal?.throwIfAborted()
   signal?.addEventListener('abort', cancel)
@@ -82,6 +83,7 @@ async function api(path, payload, signal) {
     }
     return data
   } catch (e) {
+    if (path.startsWith('steam/guest-') && e.status) e.guest = true
     if (e.name === 'AbortError') throw Error('请求超时，请检查网络或稍后重试。')
     if (pages && path.startsWith('steam/') && (e instanceof TypeError || e instanceof SyntaxError))
       throw Error('Steam 在线服务连接失败，请稍后再试或导入 JSON。')
@@ -98,18 +100,28 @@ async function api(path, payload, signal) {
   }
 }
 const tabs = new Map()
+const steamWait = { guest: 0, personal: 0 }
 let timer
 function retryLabel() {
   clearInterval(timer)
-  const remaining = Math.ceil((state.retryAt - Date.now()) / 1000)
+  const now = Date.now()
+  const remaining = Math.ceil(((state.retryAt || 0) - now) / 1000)
+  const online = config.public && state.platform === 'steam'
+  const guestWait = online && steamWait.guest > now
+  const personalWait = online && steamWait.personal > now
   $('retry').disabled = remaining > 0
   $('bangumiRoute').disabled = !!job || !!probe || remaining > 0
   $('bangumiProbe').disabled = !!job || !!probe || remaining > 0
-  $('submit').disabled = !!job || remaining > 0
-  $('identityAction').disabled = loggingOut || !!job || remaining > 0 || !config.steam
-  if ($('extend')) $('extend').disabled = !!job || remaining > 0
+  $('submit').disabled = !!job || (online ? loggingOut || guestWait : remaining > 0)
+  $('identityAction').disabled = loggingOut || !!job || personalWait || !config.steam
+  if ($('extend')) $('extend').disabled = !!job ||
+    (online ? (state.data.guest ? guestWait : personalWait) : remaining > 0)
+  if (online && config.steamGuest)
+    $('searchLabel').textContent = guestWait
+      ? `等待 ${Math.ceil((steamWait.guest - now) / 1000)} 秒`
+      : '查询公开库'
   $('retry').textContent = remaining > 0 ? `等待 ${remaining} 秒` : '重试'
-  if (remaining > 0) timer = setInterval(retryLabel, 1000)
+  if (remaining > 0 || guestWait || personalWait) timer = setInterval(retryLabel, 1000)
 }
 function status(message = '', again = null, wait = 0) {
   $('status').hidden = !message
@@ -154,7 +166,9 @@ async function run(action) {
   } catch (e) {
     if (token !== job) return
     job = null
-    if (e.status === 401 && config.public && state.platform === 'steam') {
+    if (config.public && state.platform === 'steam' && e.wait)
+      steamWait[e.guest ? 'guest' : 'personal'] = Date.now() + e.wait * 1000
+    if (e.status === 401 && !e.guest && config.public && state.platform === 'steam') {
       config.logged_in = false
       clearAccount()
       status('登录已过期，请重新登录。')
@@ -222,10 +236,13 @@ function update() {
         .join(' · ')
     : `Bangumi 动画报告 · 分析范围 ${states[scope]}${data.complete ? '' : ` · 仅读取 ${data.items.length}/${data.total ?? '未知'}`}`
   if (data.imported) state.caption += ' · JSON 导入'
+  if (data.guest) state.caption += ' · 公开查询'
   if (state.demo) state.caption += data.asOf ? ' · 公开快照 ' + data.asOf : ' · 示例文件'
   render(state)
   if ($('transfer'))
-    $('transfer').hidden = !(config.local && steam && !state.demo && (data.games || data.recent))
+    $('transfer').hidden = !(
+      config.local && steam && !state.demo && !data.imported && (data.games || data.recent)
+    )
   if (job) status($('message').textContent)
   else retryLabel()
 }
@@ -294,7 +311,7 @@ function switchPlatform(reset = false) {
   $(platform).setAttribute('aria-current', 'page')
   $('kicker').textContent = steam ? 'STEAM / PLAYTIME' : 'BANGUMI / ANIME'
   $('headline').innerHTML = steam ? '你的时间，都花在<em>哪款游戏</em>？' : '你最偏爱<em>哪类动画</em>？'
-  $('q').placeholder = steam ? 'SteamID64、自定义名称或主页链接' : 'Bangumi 用户名、ID 或主页链接'
+  $('q').placeholder = steam ? 'SteamID64 或主页链接' : 'Bangumi 用户名、ID 或主页链接'
   $('q').value = ''
   $('hint').textContent = steam
     ? '仅查询公开资料 · 请在 Steam 隐私设置中公开游戏详情'
@@ -371,11 +388,13 @@ async function search(platform, q, signal) {
   job.search = true
   status('正在获取公开资料…')
   if (platform === 'steam') {
-    const data = await api('steam/summary', config.public ? {} : { q }, signal)
+    const guest = Boolean(config.public && q)
+    const data = await api(guest ? 'steam/guest-summary' : 'steam/summary', q ? { q } : {}, signal)
     signal.throwIfAborted()
     const previousSteam =
-      !state.demo && !state.data.imported && data.id && data.id === state.data.id ? state : null
-    setData(platform, { ...data, query: q, complete: !data.warnings.length }, false, previousSteam)
+      !state.demo && !state.data.imported && Boolean(state.data.guest) === guest &&
+      data.id && data.id === state.data.id ? state : null
+    setData(platform, { ...data, guest, query: q, complete: !data.warnings.length }, false, previousSteam)
     await ready
     signal.throwIfAborted()
     if (config.autosave) {
@@ -391,10 +410,10 @@ async function search(platform, q, signal) {
 }
 $('lookup').onsubmit = (e) => {
   e.preventDefault()
-  if (job || Date.now() < state.retryAt) return
+  if (job || $('submit').disabled) return
   const q = $('q').value.trim(),
     platform = state.platform
-  if ((config.public || pages) && platform === 'steam') return
+  if (!config.version || $('lookup').hidden || (platform === 'steam' && loggingOut)) return
   if (!q) return localNotice('请先输入账号或主页链接。')
   run((signal) => search(platform, q, signal))
 }
@@ -413,7 +432,7 @@ async function extend(signal) {
     status(`${steam ? '补全 Steam 应用分类与标签' : '补全条目标签'} · ${index + 1} / ${batch.length}`)
     try {
       const result = await (steam
-        ? api('steam/genres', { id: item.id, ticket: d.ticket }, signal)
+        ? api(d.guest ? 'steam/guest-genres' : 'steam/genres', { id: item.id, ticket: d.ticket }, signal)
         : api('bangumi/subject', { q: item.id }, signal))
       signal.throwIfAborted()
       if (steam) {
@@ -639,9 +658,10 @@ function accessView() {
   $('bangumiConnection').hidden = !pages || steam || !config.version
   $('bangumiRoute').querySelector('[value="relay"]').disabled = !config.bangumiRelay
   if (!probe) showLastRoute()
-  $('importArea').hidden = !(pages && steam)
+  $('importArea').hidden = !steam
   const active = config.public && steam
-  $('lookup').hidden = active || (pages && steam) || !config.version
+  $('lookup').hidden = !config.version || (steam && (config.public || pages) && !config.steamGuest)
+  $('searchLabel').textContent = steam && config.steamGuest ? '查询公开库' : '开始调查'
   $('steamAccess').hidden = !active
   if (pages) {
     $('hint').textContent = steam
@@ -649,19 +669,15 @@ function accessView() {
       : 'Bangumi 官方 API · 仅统计公开动画收藏'
   }
   if (!active) return
-  $('hint').textContent = '你的游戏详情需要设为公开，Steam 密码仅在官方页面输入。'
+  $('hint').textContent = config.steamGuest
+    ? '免登录 · 支持 SteamID64、自定义名称和主页链接。仅查询公开游戏库。'
+    : '可通过 Steam 登录查询本人，或在本机导入 JSON。'
   $('steamInfo').textContent = !config.steam
-    ? 'Steam 在线查询暂未开放，可体验下方示例或切换到 Bangumi。'
+    ? 'Steam 在线查询暂未开放，仍可导入 JSON。'
     : config.logged_in
-      ? 'Steam 已登录。点击下方按钮读取你的公开游戏资料。'
-      : '通过 Steam 官方页面确认身份，只生成你自己的报告。'
+      ? 'Steam 已登录 · 下方按钮查询本人。'
+      : '查询自己的游戏库也可通过 Steam 官方登录，本站不接收密码。'
   $('identityAction').firstChild.textContent = config.logged_in ? '生成我的报告 ' : '通过 Steam 登录 '
-  if (pages) {
-    $('hint').textContent = '仅查询本人公开数据，也可直接导入 JSON。'
-    $('steamInfo').textContent = config.logged_in
-      ? 'Steam 已登录 · 仅本次页面有效'
-      : '通过 Steam 官方页面验证身份，本站不接收密码。'
-  }
   $('identityAction').hidden = !config.steam
   $('logout').hidden = !config.logged_in
 }
@@ -673,7 +689,7 @@ function clearAccount() {
 for (const button of document.querySelectorAll('.policyLink'))
   button.onclick = () => $('policy').showModal()
 $('identityAction').onclick = async () => {
-  if (job || loggingOut || !config.public || !config.steam) return
+  if (job || loggingOut || !config.public || !config.steam || Date.now() < steamWait.personal) return
   if (config.logged_in) return run((signal) => search('steam', '', signal))
   $('identityAction').disabled = true
   try {
@@ -745,10 +761,10 @@ const ready = health()
       if (info.steam) {
         $('mode').textContent = 'GitHub Pages · Cloudflare Workers'
         $('steamGuide').textContent =
-          '通过 Steam 登录后点击“生成我的报告”。仅可读取本人的公开游戏详情。会话最多一小时，刷新页面后请重新登录。'
+          '输入 SteamID64、自定义名称或主页链接查询公开库。也可登录后点击“生成我的报告”。会话最多一小时，刷新页面后请重新登录。'
         $('config').textContent = '不登录也可以选择或拖放 JSON 文件，文件只在本机解析。'
         $('privacy').textContent =
-          'Steam 在线查询经 Cloudflare Workers。JSON 在浏览器本地解析。Bangumi 可直连官方接口，也可经 Cloudflare 转发查询参数。'
+          'Steam 在线查询经 Cloudflare Workers。公开查询会发送输入的账号，并按来源和目标账号限流。JSON 在浏览器本地解析。Bangumi 可直连官方接口，也可经 Cloudflare 转发查询参数。'
         $('processing').textContent =
           $('privacy').textContent + ' 登录会跳转 Steam 官方页面，站点不收集密码。页面图片来自各平台。启用封面后，嵌入报告或海报的 Bangumi 封面由 Cloudflare 转发，仅发送公开封面路径。'
         $('retention').textContent =
@@ -760,11 +776,11 @@ const ready = health()
       }
     } else if (info.public) {
       $('steamGuide').textContent =
-        '先在 Steam 官方页面登录，返回后点击“生成我的报告”。仅能读取本人的公开游戏详情。'
+        '可在本机导入 JSON，或通过 Steam 登录后生成本人报告。启用公开查询的站点也可输入 SteamID64、自定义名称或主页链接。'
       $('config').textContent = info.steam
         ? '登录最多保留一小时，可随时退出。'
         : 'Steam 在线查询暂未开放。'
-      $('privacy').textContent = '服务器只转发查询和整理数据。报告在浏览器生成，不上传到服务器。'
+      $('privacy').textContent = '公开查询会发送输入的账号。JSON 和报告在浏览器内处理。'
       $('processing').textContent =
         '登录由 Steam OpenID 完成。浏览器使用安全 Cookie 保存签名后的 SteamID 和会话标识，最长一小时，退出后服务端凭证失效。我们不收集 Steam 密码。输入的 Bangumi 查询信息会发送至官方 API。页面图片来自平台，嵌入报告或海报的 Bangumi 封面由本站服务端读取。'
       $('retention').textContent =
@@ -789,6 +805,11 @@ const ready = health()
         )
       }
     } else $('retention').textContent = $('privacy').textContent
+    if (info.steamGuest) {
+      $('processing').textContent +=
+        ' 公开查询不发送登录凭证。服务器临时核对密钥所属账号的好友关系，排除本人或好友专属视图。好友列表不保存、不发给访客。'
+      $('retention').textContent += ' 公开查询按访问来源和目标账号的摘要限流，单来源日限额保留 24 小时。'
+    }
   })
   .catch(() => {
     $('mode').textContent = '配置未加载，请刷新页面'
@@ -819,7 +840,7 @@ function saveSteamFile(data, demo) {
   }
 }
 function importSteam(files) {
-  if (!pages || state.platform !== 'steam' || job) return
+  if (state.platform !== 'steam' || job || loggingOut) return
   run(async (signal) => {
     job.retry = null
     job.search = true
@@ -830,7 +851,7 @@ function importSteam(files) {
     return '已在本机读取文件，未上传任何内容。'
   })
 }
-if (pages) {
+function bindSteamImport() {
   $('howFile').onclick = () => $('importGuide').showModal()
   $('exampleJson').onclick = () => saveSteamFile(sample('steam'), true)
   $('chooseFile').onclick = () => $('steamFile').click()
@@ -852,3 +873,4 @@ if (pages) {
     if (!drop.contains(e.relatedTarget)) drop.classList.remove('over')
   }
 }
+bindSteamImport()

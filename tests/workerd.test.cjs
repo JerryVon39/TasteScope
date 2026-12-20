@@ -30,6 +30,7 @@ test('workerd verifies OpenID and fetches the complete report without following 
           bindings: {
             TOKEN_KEY: randomBytes(48).toString('hex'),
             STEAM_API_KEY: 'mock-only',
+            STEAM_KEY_OWNER_ID: '76561198000000002',
             SITE_URL: site,
           },
           durableObjects: { GUARD: { className: 'Guard', useSQLite: true } },
@@ -73,8 +74,12 @@ test('workerd verifies OpenID and fetches the complete report without following 
               return Response.json({ 34: { data: { genres: [{ description: '冒险' }] } } })
             if (url.hostname !== 'api.steampowered.com' || url.searchParams.get('key') !== 'mock-only')
               return new Response('invalid', { status: 403 })
+            if (url.pathname.includes('GetFriendList'))
+              return Response.json({ friendslist: { friends: [] } })
+            if (url.pathname.includes('ResolveVanityURL'))
+              return Response.json({ response: { steamid: uid, success: 1 } })
             const response = url.pathname.includes('GetPlayer')
-              ? { players: [{ steamid: uid, personaname: 'Demo' }] }
+              ? { players: [{ steamid: uid, personaname: 'Demo', communityvisibilitystate: 3 }] }
               : url.pathname.includes('OwnedGames')
                 ? { game_count: 1, games: [{ appid: 34, name: 'demo', playtime_forever: 60 }] }
                 : { total_count: 0 }
@@ -115,6 +120,12 @@ test('workerd verifies OpenID and fetches the complete report without following 
       headers: { Origin: new URL(site).origin, 'Content-Type': 'application/json', ...auth },
       body: JSON.stringify(data),
     })
+  const guest = await req('guest-summary', {q:'steamcommunity.com/id/Demo'})
+  assert.equal(guest.status,200)
+  const publicReport = await guest.json()
+  assert.equal(publicReport.games[0].minutes,60)
+  assert.equal((await req('guest-genres',{ticket:publicReport.ticket,id:34})).status,200)
+  assert.equal((await req('guest-summary',{q:uid})).status,429)
   const { hash } = await login()
   assert.match(hash, /^#steam-code=/)
   const exchange = await req('exchange', { code: hash.split('=')[1], verifier })
